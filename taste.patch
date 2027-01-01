@@ -1,5 +1,5 @@
 diff --git a/src-tauri/Cargo.lock b/src-tauri/Cargo.lock
-index 23edab9..96c7a43 100644
+index 23edab9db33bf169f0e73271dc148ff4ec290a00..96c7a43be9510e60a9d0618ece07f55a67add812 100644
 --- a/src-tauri/Cargo.lock
 +++ b/src-tauri/Cargo.lock
 @@ -1677,6 +1677,7 @@ dependencies = [
@@ -139,7 +139,7 @@ index 23edab9..96c7a43 100644
  name = "syn"
  version = "1.0.109"
 diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
-index 67feb60..ad598b2 100644
+index 67feb60e57817ba59c1fff83497cf7f6e98f3a19..ad598b24e0707845a8a2f1ef66a398ca942b702d 100644
 --- a/src-tauri/Cargo.toml
 +++ b/src-tauri/Cargo.toml
 @@ -108,6 +108,8 @@ mp4-atom = { version = "0.17", default-features = false }
@@ -152,7 +152,7 @@ index 67feb60..ad598b2 100644
  # Native Windows toast notifications: build the toast XML directly so we can attach
  # the app logo + a video thumbnail (hero image) and register a proper AppUserModelID,
 diff --git a/src-tauri/src/commands/downloads.rs b/src-tauri/src/commands/downloads.rs
-index 12d5c24..df7a3b6 100644
+index 12d5c2432356830a70bc69624205432883626edd..df7a3b6f8c97c661356f4a705e4ccb01858a80f2 100644
 --- a/src-tauri/src/commands/downloads.rs
 +++ b/src-tauri/src/commands/downloads.rs
 @@ -27,6 +27,7 @@ use crate::streaming::proxy::StreamingManager;
@@ -182,7 +182,7 @@ index 12d5c24..df7a3b6 100644
          _ => "m4a",
      }
 diff --git a/src-tauri/src/commands/downloads/job.rs b/src-tauri/src/commands/downloads/job.rs
-index 58e4225..ba9c01b 100644
+index 58e422578edbe52ea4596af691679a7b4ee18a7c..ba9c01b9bfe57fc71833f4bb33e9f2e35f1fd6a3 100644
 --- a/src-tauri/src/commands/downloads/job.rs
 +++ b/src-tauri/src/commands/downloads/job.rs
 @@ -183,11 +183,18 @@ async fn run_single(
@@ -244,7 +244,7 @@ index 58e4225..ba9c01b 100644
      source: &SourceSlot,
 diff --git a/src-tauri/src/commands/downloads/mp3.rs b/src-tauri/src/commands/downloads/mp3.rs
 new file mode 100644
-index 0000000..a6baef2
+index 0000000000000000000000000000000000000000..a6baef20b0a287069fdd9ae56601c361863dd364
 --- /dev/null
 +++ b/src-tauri/src/commands/downloads/mp3.rs
 @@ -0,0 +1,175 @@
@@ -423,8 +423,130 @@ index 0000000..a6baef2
 +        println!("{}", output.display());
 +    }
 +}
+diff --git a/src-tauri/src/commands/mod.rs b/src-tauri/src/commands/mod.rs
+index de8a9ff89502d9038820dc2e090a7bafca5a6926..7756eb367d5dd0c17efd3adcc9a001872dd7aa17 100644
+--- a/src-tauri/src/commands/mod.rs
++++ b/src-tauri/src/commands/mod.rs
+@@ -28,6 +28,7 @@ pub mod recap;
+ pub mod recommendation;
+ pub mod scrobble;
+ pub mod shorts;
++pub mod spotify;
+ pub mod subscription_posts;
+ pub mod subtitle_file;
+ pub mod sync;
+diff --git a/src-tauri/src/commands/spotify.rs b/src-tauri/src/commands/spotify.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..5bff7d5cf6affd11b11b4109cd98908585e3f22d
+--- /dev/null
++++ b/src-tauri/src/commands/spotify.rs
+@@ -0,0 +1,92 @@
++//! Reads a public Spotify playlist's track names from its embed page, which needs no
++//! account or API key. Spotify can change that page at any time.
++
++use std::time::Duration;
++
++use serde::Serialize;
++use serde_json::Value;
++
++use crate::errors::{AppError, ErrorResponse};
++
++#[derive(Debug, PartialEq, Serialize)]
++pub struct SpotifyTrack {
++    pub title: String,
++    pub artists: String,
++    /// Seconds.
++    pub duration: u64,
++}
++
++#[derive(Debug, PartialEq, Serialize)]
++pub struct SpotifyPlaylist {
++    pub name: String,
++    pub tracks: Vec<SpotifyTrack>,
++}
++
++fn parse_embed(html: &str) -> Option<SpotifyPlaylist> {
++    let after = &html[html.find("id=\"__NEXT_DATA__\"")?..];
++    let json = &after[after.find('>')? + 1..after.find("</script>")?];
++    let data: Value = serde_json::from_str(json).ok()?;
++    let entity = data.pointer("/props/pageProps/state/data/entity")?;
++    let tracks = entity
++        .get("trackList")?
++        .as_array()?
++        .iter()
++        .filter_map(|track| {
++            let title = track.get("title")?.as_str()?.trim();
++            (!title.is_empty()).then(|| SpotifyTrack {
++                title: title.to_string(),
++                artists: track
++                    .get("subtitle")
++                    .and_then(Value::as_str)
++                    .unwrap_or_default()
++                    .replace('\u{a0}', " "),
++                duration: track.get("duration").and_then(Value::as_u64).unwrap_or(0) / 1000,
++            })
++        })
++        .collect();
++    let name = entity
++        .get("name")
++        .or_else(|| entity.get("title"))?
++        .as_str()?
++        .to_string();
++    Some(SpotifyPlaylist { name, tracks })
++}
++
++#[tauri::command]
++pub async fn get_spotify_playlist(id: String) -> Result<SpotifyPlaylist, ErrorResponse> {
++    // Only an id reaches the address, so this can't be pointed anywhere else.
++    if id.len() != 22 || !id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
++        return Err(AppError::Validation("Not a Spotify playlist".into()).into());
++    }
++    let failed = |reason: String| ErrorResponse::from(AppError::Validation(reason));
++    let client = crate::api::app_proxy::with_app_network(reqwest::Client::builder())
++        .timeout(Duration::from_secs(20))
++        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
++        .build()
++        .map_err(|error| failed(error.to_string()))?;
++    let html = client
++        .get(format!("https://open.spotify.com/embed/playlist/{id}"))
++        .send()
++        .await
++        .and_then(reqwest::Response::error_for_status)
++        .map_err(|error| failed(format!("Spotify did not answer: {error}")))?
++        .text()
++        .await
++        .map_err(|error| failed(format!("Spotify's reply was cut off: {error}")))?;
++    parse_embed(&html).ok_or_else(|| failed("Could not read this Spotify playlist".into()))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn reads_the_track_list_from_an_embed_page() {
++        let html = r#"<html><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":{"entity":{"name":"Mix","trackList":[{"title":"Song","subtitle":"A,\u00a0B","duration":201500}]}}}}}}</script></html>"#;
++        let playlist = parse_embed(html).expect("parses");
++        assert_eq!(playlist.name, "Mix");
++        assert_eq!(playlist.tracks[0].artists, "A, B");
++        assert_eq!(playlist.tracks[0].duration, 201);
++        assert_eq!(parse_embed("<html></html>"), None);
++    }
++}
+diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
+index f43d0ad82c5ce8632fad8a02057a68e763208763..107e01a23d4dcae2184bb88471947ed71ba90691 100644
+--- a/src-tauri/src/lib.rs
++++ b/src-tauri/src/lib.rs
+@@ -752,6 +752,7 @@ pub fn run() {
+             commands::cache::cache_usage,
+             commands::cache::clear_cache,
+             commands::cache::set_cache_limit,
++            commands::spotify::get_spotify_playlist,
+             commands::backup_files::export_backup_file,
+             commands::backup_files::read_backup,
+             commands::backup_files::import_other_app,
 diff --git a/src-tauri/src/music_brain/profile.rs b/src-tauri/src/music_brain/profile.rs
-index 24114bc..94d96a3 100644
+index 24114bc1979d8e62b3fb424b85ced6a5469a90a9..94d96a313c2185bdbe57293aac434de6635f9467 100644
 --- a/src-tauri/src/music_brain/profile.rs
 +++ b/src-tauri/src/music_brain/profile.rs
 @@ -17,12 +17,14 @@ use serde::Serialize;
@@ -582,7 +704,7 @@ index 24114bc..94d96a3 100644
      fn cold_start_brain_yields_an_empty_but_well_formed_profile() {
          let p = taste_profile(&MusicBrain::default(), 10_000);
 diff --git a/src/components/downloads/dialog/MusicDownloadDialog.tsx b/src/components/downloads/dialog/MusicDownloadDialog.tsx
-index b896830..8d63f45 100644
+index b89683003c5f337e76fb995f8161cd16851d76e6..8d63f450dbe84689d573e2a9f8b8337a74b51f66 100644
 --- a/src/components/downloads/dialog/MusicDownloadDialog.tsx
 +++ b/src/components/downloads/dialog/MusicDownloadDialog.tsx
 @@ -136,20 +136,36 @@ export function MusicDownloadDialog({ track, onClose }: { track: SongItem; onClo
@@ -648,7 +770,7 @@ index b896830..8d63f45 100644
          onCancel={onClose}
 diff --git a/src/components/persona/MusicArtistWeb.tsx b/src/components/persona/MusicArtistWeb.tsx
 new file mode 100644
-index 0000000..c97acbf
+index 0000000000000000000000000000000000000000..c97acbf020cb259e7c5e425fcf4ecfddb1634c33
 --- /dev/null
 +++ b/src/components/persona/MusicArtistWeb.tsx
 @@ -0,0 +1,172 @@
@@ -826,7 +948,7 @@ index 0000000..c97acbf
 +}
 diff --git a/src/components/persona/MusicStats.tsx b/src/components/persona/MusicStats.tsx
 new file mode 100644
-index 0000000..f77d8e5
+index 0000000000000000000000000000000000000000..f77d8e5995bec94a50d37e81679bb35a53dd7c29
 --- /dev/null
 +++ b/src/components/persona/MusicStats.tsx
 @@ -0,0 +1,78 @@
@@ -908,8 +1030,173 @@ index 0000000..f77d8e5
 +    </section>
 +  );
 +}
+diff --git a/src/components/playlist/ImportPlaylistLinkButton.tsx b/src/components/playlist/ImportPlaylistLinkButton.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..43f86644fa9cadd3f95e3ce79ace921e2d2f938f
+--- /dev/null
++++ b/src/components/playlist/ImportPlaylistLinkButton.tsx
+@@ -0,0 +1,130 @@
++import { useRef, useState } from "react";
++import { Link2, Loader2 } from "lucide-react";
++
++import { getBackendErrorMessage } from "../../lib/api/errors";
++import { getString } from "../../lib/i18n/index";
++import { loadLinkedPlaylist, matchTracks, parsePlaylistLink, tracksFromCsv, type LinkedSongs } from "../../lib/playlistLink";
++import { albumDetailPath, useAlbumLibraryStore } from "../../store/useAlbumLibraryStore";
++import { useUiStore } from "../../store/useUiStore";
++import { Button } from "../ui/Button";
++import { InfoDialog } from "../ui/InfoDialog";
++import { TextInput } from "../ui/TextInput";
++
++/** Copies a YouTube Music or Spotify playlist into the Music library. */
++export function ImportPlaylistLinkButton() {
++  const [open, setOpen] = useState(false);
++  const [url, setUrl] = useState("");
++  const [status, setStatus] = useState<string | null>(null);
++  const [message, setMessage] = useState<string | null>(null);
++  const [missed, setMissed] = useState<string[]>([]);
++  const run = useRef(0);
++
++  const close = () => {
++    // Anything still running is dropped without saving.
++    run.current += 1;
++    setOpen(false);
++    setStatus(null);
++    setMessage(null);
++    setMissed([]);
++    setUrl("");
++  };
++
++  type Load = (cancelled: () => boolean, progress: (done: number, total?: number) => void) => Promise<LinkedSongs>;
++
++  const importWith = async (load: Load) => {
++    setMissed([]);
++    const id = ++run.current;
++    const cancelled = () => run.current !== id;
++    setMessage(null);
++    setStatus(getString("playlist_link_reading"));
++    try {
++      const result = await load(cancelled, (done, total) => {
++        if (!cancelled()) setStatus(getString("playlist_link_progress", done, total ?? "…"));
++      });
++      if (cancelled()) return;
++      if (result.songs.length === 0) {
++        setMissed(result.missed);
++        return setMessage(getString("playlist_link_empty"));
++      }
++      const library = useAlbumLibraryStore.getState();
++      if (!library.loaded) await library.load();
++      const album = await useAlbumLibraryStore.getState().importAlbum(result.name, "", result.songs);
++      useUiStore.getState().showToast({
++        variant: "success",
++        message: getString("playlist_link_done", result.songs.length, result.name),
++        actions: [{ label: getString("toast_view"), to: albumDetailPath(album) }],
++      });
++      setMissed(result.missed);
++      setMessage(
++        [
++          getString("playlist_link_done", result.songs.length, result.name),
++          result.truncated ? getString("playlist_link_truncated") : "",
++        ].join(" "),
++      );
++    } catch (error) {
++      if (!cancelled()) setMessage(getBackendErrorMessage(error));
++    } finally {
++      if (!cancelled()) setStatus(null);
++    }
++  };
++
++  const startLink = () => {
++    const link = parsePlaylistLink(url);
++    if (!link) return setMessage(getString("playlist_link_invalid"));
++    void importWith((cancelled, progress) => loadLinkedPlaylist(link, cancelled, progress));
++  };
++
++  const startFile = async (file: File) => {
++    const tracks = tracksFromCsv(await file.text());
++    if (!tracks?.length) return setMessage(getString("playlist_csv_invalid"));
++    const name = file.name.replace(/\.[^.]+$/, "").replace(/_/g, " ");
++    void importWith((cancelled, progress) => matchTracks(name, tracks, cancelled, progress));
++  };
++
++  return (
++    <>
++      <Button variant="secondary" className="shrink-0" onClick={() => setOpen(true)}>
++        <Link2 size={16} />
++        {getString("playlist_link_import")}
++      </Button>
++      {open && (
++        <InfoDialog title={getString("playlist_link_import")} closeLabel={getString("playlist_link_close")} onClose={close}>
++          <p className="text-sm text-[var(--color-on-surface-variant)]">{getString("playlist_link_desc")}</p>
++          <div className="mt-3 flex gap-2">
++            <TextInput value={url} onChange={setUrl} autoFocus aria-label={getString("playlist_link_field")} className="h-9 w-full" />
++            <Button variant="secondary" disabled={status !== null || !url.trim()} onClick={startLink}>
++              {status !== null && <Loader2 size={16} className="animate-spin" />}
++              {getString("playlist_link_start")}
++            </Button>
++          </div>
++          <label className="mt-3 block text-sm text-[var(--color-on-surface-variant)]">
++            {getString("playlist_csv_field")}
++            <input
++              type="file"
++              accept=".csv,text/csv"
++              disabled={status !== null}
++              className="mt-1 block w-full text-sm"
++              onChange={(event) => {
++                const file = event.target.files?.[0];
++                event.target.value = "";
++                if (file) void startFile(file);
++              }}
++            />
++          </label>
++          {status && <p className="mt-3 text-sm">{status}</p>}
++          {message && <p role="status" className="mt-3 text-sm">{message}</p>}
++          {missed.length > 0 && (
++            <div className="mt-3 text-sm">
++              <p>{getString("playlist_link_missed", missed.length)}</p>
++              <ul className="mt-1 max-h-40 overflow-y-auto text-[var(--color-on-surface-variant)]">
++                {missed.map((name, index) => (
++                  <li key={index}>{name}</li>
++                ))}
++              </ul>
++            </div>
++          )}
++        </InfoDialog>
++      )}
++    </>
++  );
++}
+diff --git a/src/components/playlist/OpenPlaylistFileButton.tsx b/src/components/playlist/OpenPlaylistFileButton.tsx
+index afb0d62ee9fff9f4d7b46632e493311b2e89de6f..4886b981e7bbdd2d770601b448707df5c94d7ada 100644
+--- a/src/components/playlist/OpenPlaylistFileButton.tsx
++++ b/src/components/playlist/OpenPlaylistFileButton.tsx
+@@ -3,12 +3,16 @@ import { FolderOpen, Loader2 } from "lucide-react";
+ import { getString } from "../../lib/i18n/index";
+ import { importPlaylistFileWithToast } from "../../lib/playlistTransfer";
+ import { Button } from "../ui/Button";
++import { useMusicEnabled } from "../../lib/useMusicContent";
++import { ImportPlaylistLinkButton } from "./ImportPlaylistLinkButton";
+ 
+ /** Opens a saved Flow playlist, from this app or Flow for Android. */
+ export function OpenPlaylistFileButton() {
+   const inputRef = useRef<HTMLInputElement>(null);
+   const [importing, setImporting] = useState(false);
+ 
++  const musicEnabled = useMusicEnabled();
++
+   const handleFile = async (event: ChangeEvent<HTMLInputElement>) => {
+     const file = event.target.files?.[0];
+     // Cleared so opening the same file again still fires a change.
+@@ -24,6 +28,7 @@ export function OpenPlaylistFileButton() {
+ 
+   return (
+     <>
++      {musicEnabled && <ImportPlaylistLinkButton />}
+       <Button variant="secondary" className="shrink-0" disabled={importing} onClick={() => inputRef.current?.click()}>
+         {importing ? <Loader2 size={16} className="animate-spin" /> : <FolderOpen size={16} />}
+         {getString("playlist_import")}
 diff --git a/src/lib/about/thirdPartyNotices.json b/src/lib/about/thirdPartyNotices.json
-index 28e8a86..a00b16c 100644
+index 28e8a86baa24377b243d8cd0f814991e8e871ebc..a00b16c87de42f64677fa65b853df76d7177a341 100644
 --- a/src/lib/about/thirdPartyNotices.json
 +++ b/src/lib/about/thirdPartyNotices.json
 @@ -6,22 +6,22 @@
@@ -1254,7 +1541,7 @@ index 28e8a86..a00b16c 100644
    ["zvariant_derive","5.15.1","MIT"],
    ["zvariant_utils","4.2.0","MIT"]
 diff --git a/src/lib/api/downloads.ts b/src/lib/api/downloads.ts
-index 5031bf6..a8c679a 100644
+index 5031bf61b67c5178545e45d792f26cf94108a807..a8c679aa78c2f7ef5f92da3037dc2ef24f0a82fe 100644
 --- a/src/lib/api/downloads.ts
 +++ b/src/lib/api/downloads.ts
 @@ -74,6 +74,8 @@ export interface SubtitleChoice {
@@ -1268,7 +1555,7 @@ index 5031bf6..a8c679a 100644
  export interface DownloadStarted {
 diff --git a/src/lib/artistWebLayout.test.ts b/src/lib/artistWebLayout.test.ts
 new file mode 100644
-index 0000000..fdce5fe
+index 0000000000000000000000000000000000000000..fdce5feccc37ef1053fcd5f80e5fdadb3efc2192
 --- /dev/null
 +++ b/src/lib/artistWebLayout.test.ts
 @@ -0,0 +1,29 @@
@@ -1303,7 +1590,7 @@ index 0000000..fdce5fe
 +});
 diff --git a/src/lib/artistWebLayout.ts b/src/lib/artistWebLayout.ts
 new file mode 100644
-index 0000000..47ddb14
+index 0000000000000000000000000000000000000000..47ddb143999cb435644b84ad443a82f793869d1a
 --- /dev/null
 +++ b/src/lib/artistWebLayout.ts
 @@ -0,0 +1,99 @@
@@ -1407,7 +1694,7 @@ index 0000000..47ddb14
 +  }
 +}
 diff --git a/src/lib/downloadActions.ts b/src/lib/downloadActions.ts
-index 8ec26f1..767c121 100644
+index 8ec26f1f0aa2ecace31399670222963bfbb2f6d2..767c121c68789b8da8f4e15d7f8be7766282c40f 100644
 --- a/src/lib/downloadActions.ts
 +++ b/src/lib/downloadActions.ts
 @@ -38,6 +38,7 @@ export function defaultSubtitle(values: SettingsValues): SubtitleChoice | undefi
@@ -1428,10 +1715,31 @@ index 8ec26f1..767c121 100644
      mediaKind: "music",
      qualityLabel,
 diff --git a/src/lib/i18n/strings.json b/src/lib/i18n/strings.json
-index 7533618..2757933 100644
+index 75336189b912cf2cc202fe5f2c70bd9f3cc7ed29..27254f7f62639f4ff69c38f24ef0e03c4d140dac 100644
 --- a/src/lib/i18n/strings.json
 +++ b/src/lib/i18n/strings.json
-@@ -3382,6 +3382,16 @@
+@@ -903,6 +903,20 @@
+   "playlist_exported": "Playlist saved",
+   "playlist_export_failed": "Couldn't save the playlist",
+   "playlist_import": "Import from file",
++  "playlist_link_import": "Import from link",
++  "playlist_link_desc": "Paste a public YouTube Music, YouTube or Spotify playlist link. It is copied into your Music library.",
++  "playlist_link_field": "Playlist link",
++  "playlist_link_start": "Import",
++  "playlist_link_close": "Close",
++  "playlist_csv_field": "Or choose a CSV file of a playlist (any number of songs)",
++  "playlist_csv_invalid": "This CSV has no track name and artist columns",
++  "playlist_link_invalid": "That isn't a YouTube or Spotify playlist link",
++  "playlist_link_reading": "Reading the playlist…",
++  "playlist_link_progress": "Found %1$s of %2$s",
++  "playlist_link_empty": "No songs could be imported from this playlist",
++  "playlist_link_done": "Imported %1$d songs from %2$s",
++  "playlist_link_truncated": "Spotify only shows the first 100 songs through a link. Use a CSV file for the rest.",
++  "playlist_link_missed": "%1$d songs had no close match:",
+   "playlist_import_not_a_playlist": "This file isn't a Flow playlist",
+   "playlist_import_too_new": "This playlist needs a newer version of Flow",
+   "playlist_import_empty": "This playlist has no videos to import",
+@@ -3382,6 +3396,16 @@
    "persona_load_retry": "Try again",
    "persona_load_empty_body": "Your taste profile isn't ready yet.",
    "persona_title": "Your taste",
@@ -1448,8 +1756,213 @@ index 7533618..2757933 100644
    "persona_subtitle": "Analyze and manage local recommendation signals, memory, and sync controls.",
    "persona_refreshing": "Refreshing...",
    "persona_sync": "Sync",
+diff --git a/src/lib/playlistLink.test.ts b/src/lib/playlistLink.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..a7a4f6279a52f837214d4be898e639979e8b511f
+--- /dev/null
++++ b/src/lib/playlistLink.test.ts
+@@ -0,0 +1,32 @@
++import { describe, expect, it } from "vitest";
++
++import { matchSong, parsePlaylistLink, tracksFromCsv } from "./playlistLink";
++import type { SongItem } from "../types/music";
++
++const song = (title: string, artist: string, duration: number) =>
++  ({ title, duration, artists: [{ name: artist, id: null }] }) as unknown as SongItem;
++
++describe("playlist links", () => {
++  it("reads Spotify and YouTube Music links and rejects others", () => {
++    const id = "37i9dQZF1DXcBWIGoYBM5M";
++    expect(parsePlaylistLink(`https://open.spotify.com/playlist/${id}?si=x`)).toEqual({ source: "spotify", id });
++    expect(parsePlaylistLink("https://music.youtube.com/playlist?list=PLabc123")).toEqual({ source: "youtube", id: "PLabc123" });
++    expect(parsePlaylistLink("https://open.spotify.com.evil.test/playlist/" + id)).toBeNull();
++    expect(parsePlaylistLink("hello")).toBeNull();
++  });
++
++  it("reads every track of a CSV, with quoted commas", () => {
++    const rows = Array.from({ length: 250 }, (_, i) => `"Song ${i}, part ""a""",X;Y,201500`).join("\r\n");
++    const tracks = tracksFromCsv(`\uFEFFTrack Name,Artist Name(s),Duration (ms)\r\n${rows}\r\n`)!;
++    expect(tracks).toHaveLength(250);
++    expect(tracks[0]).toEqual({ title: 'Song 0, part "a"', artists: "X, Y", duration: 201 });
++    expect(tracksFromCsv("a,b\n1,2")).toBeNull();
++  });
++
++  it("takes only a close match", () => {
++    const track = { title: "Bang Bang - Remastered", artists: "Jessie J, Ariana Grande", duration: 199 };
++    const right = song("Bang Bang", "Jessie J", 200);
++    expect(matchSong(track, [song("Bang Bang", "Someone Else", 200), song("Bang Bang", "Jessie J", 320), right])).toBe(right);
++    expect(matchSong(track, [song("Flashlight", "Jessie J", 199)])).toBeNull();
++  });
++});
+diff --git a/src/lib/playlistLink.ts b/src/lib/playlistLink.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..19efce298abf7bc5df7c34d3d606884b4ef5638d
+--- /dev/null
++++ b/src/lib/playlistLink.ts
+@@ -0,0 +1,161 @@
++import { invokeBackend } from "./api/errors";
++import { getMusicPlaylistContinuation, getMusicPlaylistPage, searchMusicTyped } from "./api/music";
++import { parseYoutubeUrl } from "./youtubeUrl";
++import type { SongItem } from "../types/music";
++
++export type PlaylistLink = { source: "youtube" | "spotify"; id: string };
++
++export interface SpotifyTrack {
++  title: string;
++  artists: string;
++  duration: number;
++}
++
++export interface LinkedSongs {
++  name: string;
++  songs: SongItem[];
++  /** Tracks with no close enough match, as "title - artists". */
++  missed: string[];
++  /** Spotify's public page lists at most this many, so more may exist. */
++  truncated: boolean;
++}
++
++const SPOTIFY_PAGE_LIMIT = 100;
++const MAX_CONTINUATIONS = 100;
++
++export function parsePlaylistLink(raw: string): PlaylistLink | null {
++  const text = raw.trim();
++  const spotify = text.match(
++    /^(?:https?:\/\/open\.spotify\.com\/(?:intl-[a-z-]+\/)?(?:embed\/)?playlist\/|spotify:playlist:)([A-Za-z0-9]{22})(?:[/?#]|$)/,
++  );
++  if (spotify) return { source: "spotify", id: spotify[1]! };
++  const parsed = parseYoutubeUrl(text);
++  if (parsed?.kind === "playlist" || parsed?.kind === "musicPlaylist") return { source: "youtube", id: parsed.playlistId };
++  if (parsed?.kind === "video" && parsed.playlistId) return { source: "youtube", id: parsed.playlistId };
++  return null;
++}
++
++const words = (text: string) =>
++  text
++    .toLowerCase()
++    .normalize("NFKD")
++    .replace(/\p{M}/gu, "")
++    .replace(/\(.*?\)|\[.*?\]| - .*$/g, " ")
++    .split(/[^\p{L}\p{N}]+/u)
++    .filter(Boolean);
++
++/** The first result with the same title words, a shared artist and a similar length. */
++export function matchSong(track: SpotifyTrack, results: SongItem[]): SongItem | null {
++  const title = words(track.title);
++  const artists = new Set(words(track.artists));
++  return (
++    results.find((song) => {
++      const found = new Set(words(song.title));
++      const shared = title.filter((word) => found.has(word)).length;
++      const sameTitle = title.length > 0 && shared / title.length >= 0.6;
++      const sameArtist = song.artists.some((artist) => words(artist.name).some((word) => artists.has(word)));
++      const sameLength = !song.duration || !track.duration || Math.abs(song.duration - track.duration) <= 10;
++      return sameTitle && sameArtist && sameLength;
++    }) ?? null
++  );
++}
++
++async function fromYoutube(id: string, cancelled: () => boolean, progress: (done: number) => void): Promise<LinkedSongs> {
++  const page = await getMusicPlaylistPage(id);
++  const songs = [...page.songs];
++  let next = page.continuation;
++  for (let i = 0; next && i < MAX_CONTINUATIONS && !cancelled(); i++) {
++    progress(songs.length);
++    const more = await getMusicPlaylistContinuation(next);
++    const [batch, following] = more;
++    songs.push(...batch);
++    next = following;
++  }
++  return { name: page.title, songs, missed: [], truncated: Boolean(next) };
++}
++
++/** Splits CSV text into rows, allowing quoted commas, quotes and line breaks. */
++function csvRows(text: string): string[][] {
++  const rows: string[][] = [];
++  let row: string[] = [];
++  let cell = "";
++  let quoted = false;
++  for (let i = 0; i < text.length; i++) {
++    const char = text[i]!;
++    if (quoted) {
++      if (char !== '"') cell += char;
++      else if (text[i + 1] === '"') cell += text[++i]!;
++      else quoted = false;
++    } else if (char === '"') quoted = true;
++    else if (char === ",") {
++      row.push(cell);
++      cell = "";
++    } else if (char === "\n") {
++      rows.push([...row, cell.replace(/\r$/, "")]);
++      row = [];
++      cell = "";
++    } else cell += char;
++  }
++  if (cell || row.length) rows.push([...row, cell]);
++  return rows;
++}
++
++/** The tracks in a playlist CSV, such as Exportify's. Null when it has no title and artist columns. */
++export function tracksFromCsv(text: string): SpotifyTrack[] | null {
++  const [header, ...rows] = csvRows(text.replace(/^\uFEFF/, ""));
++  const names = (header ?? []).map((name) => name.trim().toLowerCase());
++  const column = (...wanted: string[]) => names.findIndex((name) => wanted.includes(name));
++  const title = column("track name", "title", "song");
++  const artists = column("artist name(s)", "artist name", "artist", "artists");
++  const millis = column("duration (ms)", "track duration (ms)");
++  if (title < 0 || artists < 0) return null;
++  return rows
++    .filter((row) => row[title]?.trim())
++    .map((row) => ({
++      title: row[title]!.trim(),
++      artists: (row[artists] ?? "").replace(/;/g, ", "),
++      duration: Math.floor(Number(row[millis] ?? 0) / 1000) || 0,
++    }));
++}
++
++/** Finds each track on YouTube Music; there is no limit on how many. */
++export async function matchTracks(
++  name: string,
++  tracks: SpotifyTrack[],
++  cancelled: () => boolean,
++  progress: (done: number, total: number) => void,
++): Promise<LinkedSongs> {
++  const songs: SongItem[] = [];
++  const missed: string[] = [];
++  for (const [index, track] of tracks.entries()) {
++    if (cancelled()) break;
++    progress(index, tracks.length);
++    let match: SongItem | null = null;
++    try {
++      const response = await searchMusicTyped(`${track.title} ${track.artists}`, "songs");
++      const results = response.sections
++        .flatMap((section) => section.items)
++        .flatMap((item) => (item.type === "song" ? [item] : []));
++      match = matchSong(track, results);
++    } catch (error) {
++      console.warn("Could not search for an imported song", error);
++    }
++    if (match) songs.push(match);
++    else missed.push(`${track.title} - ${track.artists}`);
++  }
++  return { name, songs, missed, truncated: false };
++}
++
++async function fromSpotify(id: string, cancelled: () => boolean, progress: (done: number, total: number) => void): Promise<LinkedSongs> {
++  const playlist = await invokeBackend<{ name: string; tracks: SpotifyTrack[] }>("get_spotify_playlist", { id });
++  const result = await matchTracks(playlist.name, playlist.tracks, cancelled, progress);
++  return { ...result, truncated: playlist.tracks.length >= SPOTIFY_PAGE_LIMIT };
++}
++
++export function loadLinkedPlaylist(
++  link: PlaylistLink,
++  cancelled: () => boolean,
++  progress: (done: number, total?: number) => void,
++): Promise<LinkedSongs> {
++  return link.source === "spotify" ? fromSpotify(link.id, cancelled, progress) : fromYoutube(link.id, cancelled, progress);
++}
 diff --git a/src/lib/useMusicDownloadDialog.ts b/src/lib/useMusicDownloadDialog.ts
-index 626f7e5..147978a 100644
+index 759b9784675548a199d9e4a60818d839e49c89be..fc55faa0ec2f42135fd1b07a956fb7d2bc89134c 100644
 --- a/src/lib/useMusicDownloadDialog.ts
 +++ b/src/lib/useMusicDownloadDialog.ts
 @@ -51,6 +51,7 @@ function editedTrack(track: SongItem, tags: EditableTags): SongItem {
@@ -1514,7 +2027,7 @@ index 626f7e5..147978a 100644
      setTags,
      sizes,
 diff --git a/src/pages/FlowNeuroPersona.tsx b/src/pages/FlowNeuroPersona.tsx
-index 97a2904..be95d40 100644
+index 97a2904b5c2c91b8c91a0cdf44f5203ab54eccfa..be95d40141389e6909f2ada960651abd21ab5d8d 100644
 --- a/src/pages/FlowNeuroPersona.tsx
 +++ b/src/pages/FlowNeuroPersona.tsx
 @@ -23,6 +23,8 @@ import { MusicTopArtists } from "../components/persona/MusicTopArtists";
@@ -1652,7 +2165,7 @@ index 97a2904..be95d40 100644
          )}
  
 diff --git a/src/types/music.ts b/src/types/music.ts
-index cac3292..8598e34 100644
+index cac3292fc9dea1b48243ce180eef392c9a3ce8f1..8598e341e9808eda057842c3be9080303037ce38 100644
 --- a/src/types/music.ts
 +++ b/src/types/music.ts
 @@ -303,7 +303,16 @@ export interface MusicTimeOfDayBucket {

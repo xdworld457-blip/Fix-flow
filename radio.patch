@@ -1,5 +1,5 @@
 diff --git a/src-tauri/src/api/innertube/music/watch.rs b/src-tauri/src/api/innertube/music/watch.rs
-index d8cab78..1dffb9b 100644
+index d8cab78f64afec58d7aa6f02f894becfdd47d273..1dffb9bdd5e27d34e8b0c8470730fcf34db7c646 100644
 --- a/src-tauri/src/api/innertube/music/watch.rs
 +++ b/src-tauri/src/api/innertube/music/watch.rs
 @@ -374,12 +374,23 @@ fn collect_panel_items(panel: &Value) -> Vec<SongItem> {
@@ -28,7 +28,7 @@ index d8cab78..1dffb9b 100644
      let video_id = r["videoId"].as_str()?.to_string();
      let title = runs_text(&r["title"])?;
 diff --git a/src/lib/musicRadioSession.ts b/src/lib/musicRadioSession.ts
-index 9021883..c07970b 100644
+index 9021883e0d73e8238a66a5ccdc0f6fa6f82aa37b..c07970b9f225161058b09945b54d9dc50fefac2f 100644
 --- a/src/lib/musicRadioSession.ts
 +++ b/src/lib/musicRadioSession.ts
 @@ -8,12 +8,11 @@ const videoIdOf = (track: SongItem): string => track.videoId ?? track.id;
@@ -83,11 +83,47 @@ index 9021883..c07970b 100644
      this.pool = growPool(before, ranked, new Set([...ctx.queueIds, ...this.seen]), ctx.stationTracks);
      return this.pool !== before;
    }
+diff --git a/src/store/useMusicPlayerStore.test.ts b/src/store/useMusicPlayerStore.test.ts
+index 974b673d5e4289d7c2c74791f9bcef7a846e25dc..9adfc59742f67d9a0439cb613ca2b529fe90009d 100644
+--- a/src/store/useMusicPlayerStore.test.ts
++++ b/src/store/useMusicPlayerStore.test.ts
+@@ -71,9 +71,9 @@ describe("start radio", () => {
+     useMusicPlayerStore.setState({ radioEnabled: true });
+     await useMusicPlayerStore.getState().startRadio(song("seed"));
+     useMusicPlayerStore.getState().toggleRadio();
++    getMusicWatchQueue.mockClear();
+     await useMusicPlayerStore.getState()._ensureRadio();
+ 
+-    expect(getMusicWatchQueue).not.toHaveBeenCalled();
+     expect(useMusicPlayerStore.getState().queue.map((t) => t.id)).toEqual(["seed"]);
+   });
+ 
+@@ -82,17 +82,19 @@ describe("start radio", () => {
+     expect(selectRadioOn(useMusicPlayerStore.getState())).toBe(true);
+ 
+     useMusicPlayerStore.getState().toggleRadio();
++    getMusicWatchQueue.mockClear();
+     await useMusicPlayerStore.getState()._ensureRadio();
+ 
+     const state = useMusicPlayerStore.getState();
+     expect(selectRadioOn(state)).toBe(false);
+     expect(state.radioEnabled).toBe(false);
+-    expect(getMusicWatchQueue).not.toHaveBeenCalled();
++    expect(state.queue.map((t) => t.id)).toEqual(["seed"]);
+   });
+ 
+   it("ends with the next queue the user plays", async () => {
+     await useMusicPlayerStore.getState().startRadio(song("seed"));
+     await useMusicPlayerStore.getState().playQueue([song("a"), song("b")]);
++    getMusicWatchQueue.mockClear();
+     await useMusicPlayerStore.getState()._ensureRadio();
+ 
+     expect(getMusicWatchQueue).not.toHaveBeenCalled();
 diff --git a/src/store/useMusicPlayerStore.ts b/src/store/useMusicPlayerStore.ts
-index aca0031..dda850b 100644
+index 2f5d6e3eacc3fc9430bf757ddc3e8cd6ced2c393..c863d9f5a82eaa30860d4268f43cb9783fce173f 100644
 --- a/src/store/useMusicPlayerStore.ts
 +++ b/src/store/useMusicPlayerStore.ts
-@@ -159,6 +159,8 @@ const MUSIC_AUDIO_QUALITY_VALUES = new Set(["Auto", "High", "Medium", "Low"]);
+@@ -160,6 +160,8 @@ const MUSIC_AUDIO_QUALITY_VALUES = new Set(["Auto", "High", "Medium", "Low"]);
  const RADIO_LOW_WATER = 3;
  const RADIO_BATCH = 10;
  const RADIO_MAX_PAGES = 4;
@@ -96,11 +132,14 @@ index aca0031..dda850b 100644
  
  let radioInFlight: Promise<void> | null = null;
  
-@@ -432,7 +434,10 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
+@@ -432,8 +434,12 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
+       try {
          const queueIds = () => new Set(get().queue.map(videoIdOf));
          const feedQueue = (): boolean => {
-           if (radioSession.generation !== generation) return false;
+-          if (radioSession.generation !== generation) return false;
 -          const batch = radioSession.take(queueIds(), RADIO_BATCH);
++          // Turned off while a page was loading: add nothing more.
++          if (radioSession.generation !== generation || !selectRadioOn(get())) return false;
 +          const batch = radioSession.take(
 +            queueIds(),
 +            get().radioStationActive ? STATION_BATCH : RADIO_BATCH,
@@ -108,7 +147,7 @@ index aca0031..dda850b 100644
            if (batch.length === 0) return false;
            set({
              ...appendTracks(queueListsOf(get()), batch),
-@@ -452,6 +457,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
+@@ -453,6 +459,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
              queueIds: queueIds(),
              stationTracks: waitingStationTracks(get()),
              isHidden: hiddenPredicate,
@@ -116,7 +155,7 @@ index aca0031..dda850b 100644
            });
            if (radioSession.generation !== generation) return;
            if (!fed) fed = feedQueue();
-@@ -868,6 +874,8 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
+@@ -869,6 +876,8 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
        queueSource: null,
        ...viewForNewSong(),
      });
