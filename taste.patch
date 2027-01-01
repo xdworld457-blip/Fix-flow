@@ -1,0 +1,1488 @@
+diff --git a/src-tauri/Cargo.lock b/src-tauri/Cargo.lock
+index 23edab9db33bf169f0e73271dc148ff4ec290a00..96c7a43be9510e60a9d0618ece07f55a67add812 100644
+--- a/src-tauri/Cargo.lock
++++ b/src-tauri/Cargo.lock
+@@ -1677,6 +1677,7 @@ dependencies = [
+  "lofty",
+  "md-5",
+  "mdns-sd",
++ "mp3lame-encoder",
+  "mp4-atom",
+  "objc2",
+  "proptest",
+@@ -1690,6 +1691,7 @@ dependencies = [
+  "snowstem",
+  "sqlx",
+  "subtle",
++ "symphonia",
+  "tauri",
+  "tauri-build",
+  "tauri-plugin-deep-link",
+@@ -3355,6 +3357,24 @@ dependencies = [
+  "pxfm",
+ ]
+ 
++[[package]]
++name = "mp3lame-encoder"
++version = "0.3.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a768064bbfe7e0853bda4d0fd9c2ee65e4642f9a4d085265a2a12702a8d30f78"
++dependencies = [
++ "mp3lame-sys",
++]
++
++[[package]]
++name = "mp3lame-sys"
++version = "0.2.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "136782b3290b236e347af0397ae6a90459b53bf648cd25cc982bf4a027621101"
++dependencies = [
++ "cc",
++]
++
+ [[package]]
+ name = "mp4-atom"
+ version = "0.17.1"
+@@ -4419,6 +4439,12 @@ dependencies = [
+  "regex-syntax",
+ ]
+ 
++[[package]]
++name = "regex-lite"
++version = "0.1.9"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
++
+ [[package]]
+ name = "regex-syntax"
+ version = "0.8.11"
+@@ -5405,6 +5431,81 @@ version = "0.1.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "a7973cce6668464ea31f176d85b13c7ab3bba2cb3b77a2ed26abd7801688010a"
+ 
++[[package]]
++name = "symphonia"
++version = "0.6.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a7edef6a96b696d4e0cab5ee9ebb7ca155ed95f30a6b45bbb8b97d2727f02424"
++dependencies = [
++ "lazy_static",
++ "symphonia-codec-aac",
++ "symphonia-core",
++ "symphonia-format-isomp4",
++ "symphonia-metadata",
++]
++
++[[package]]
++name = "symphonia-codec-aac"
++version = "0.6.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f5bf8e39552d34a3c4c98333370e62f48c92456d2e814f273b5c3ad7c4a5f45c"
++dependencies = [
++ "lazy_static",
++ "log",
++ "symphonia-common",
++ "symphonia-core",
++]
++
++[[package]]
++name = "symphonia-common"
++version = "0.6.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "2acc3fcc18ec9b8cdd48614e259c4cf0d27b71d41e5d9b120b42c5adab12d7c4"
++dependencies = [
++ "log",
++ "symphonia-core",
++ "symphonia-metadata",
++]
++
++[[package]]
++name = "symphonia-core"
++version = "0.6.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "01c412864d599d4750d0c3d684d7e093ec05e5309681ef5252cc1096a437f6e0"
++dependencies = [
++ "bitflags 2.13.2",
++ "bytemuck",
++ "lazy_static",
++ "log",
++ "num-complex",
++ "smallvec",
++]
++
++[[package]]
++name = "symphonia-format-isomp4"
++version = "0.6.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "0e681a70e1870d34e02abf1dbc51e4267c3f1827801474e8870be8c689fc4dc3"
++dependencies = [
++ "log",
++ "symphonia-common",
++ "symphonia-core",
++ "symphonia-metadata",
++]
++
++[[package]]
++name = "symphonia-metadata"
++version = "0.6.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "83713a97705d77bdef7cdbc0768fd6e5a54e4cd7e48d60a806ae85639e2c87c6"
++dependencies = [
++ "lazy_static",
++ "log",
++ "regex-lite",
++ "smallvec",
++ "symphonia-core",
++]
++
+ [[package]]
+ name = "syn"
+ version = "1.0.109"
+diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
+index 67feb60e57817ba59c1fff83497cf7f6e98f3a19..ad598b24e0707845a8a2f1ef66a398ca942b702d 100644
+--- a/src-tauri/Cargo.toml
++++ b/src-tauri/Cargo.toml
+@@ -108,6 +108,8 @@ mp4-atom = { version = "0.17", default-features = false }
+ deunicode = "1.6.2"
+ trash = "5"
+ encoding_rs = "0.8"
++symphonia = { version = "0.6.1", default-features = false, features = ["aac", "isomp4"] }
++mp3lame-encoder = "0.3.0"
+ 
+ # Native Windows toast notifications: build the toast XML directly so we can attach
+ # the app logo + a video thumbnail (hero image) and register a proper AppUserModelID,
+diff --git a/src-tauri/src/commands/downloads.rs b/src-tauri/src/commands/downloads.rs
+index 12d5c2432356830a70bc69624205432883626edd..df7a3b6f8c97c661356f4a705e4ccb01858a80f2 100644
+--- a/src-tauri/src/commands/downloads.rs
++++ b/src-tauri/src/commands/downloads.rs
+@@ -27,6 +27,7 @@ use crate::streaming::proxy::StreamingManager;
+ mod cover;
+ mod job;
+ mod metadata;
++mod mp3;
+ mod muxer;
+ mod naming;
+ mod progress;
+@@ -364,6 +365,9 @@ pub struct VideoSelection {
+ pub struct MusicSelection {
+     pub quality: MusicAudioQuality,
+     pub prefer_aac: bool,
++    /// Convert the finished song to MP3.
++    #[serde(default)]
++    pub mp3: bool,
+ }
+ 
+ #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+@@ -397,6 +401,7 @@ fn planned_extension(request: &StartDownloadRequest) -> &'static str {
+             DownloadContainer::Mp4 => "mp4",
+             DownloadContainer::Mkv => "mkv",
+         },
++        (None, Some(music)) if music.mp3 => "mp3",
+         (None, Some(music)) if !music.prefer_aac => "webm",
+         _ => "m4a",
+     }
+diff --git a/src-tauri/src/commands/downloads/job.rs b/src-tauri/src/commands/downloads/job.rs
+index 58e422578edbe52ea4596af691679a7b4ee18a7c..ba9c01b9bfe57fc71833f4bb33e9f2e35f1fd6a3 100644
+--- a/src-tauri/src/commands/downloads/job.rs
++++ b/src-tauri/src/commands/downloads/job.rs
+@@ -183,11 +183,18 @@ async fn run_single(
+     } else {
+         path
+     };
+-    let cover_in_file = is_aac && file != job.staged("") && prepared.cover.is_some();
+-    let extension = if is_aac {
+-        "m4a"
++    let mp3 = job.request.music.as_ref().is_some_and(|music| music.mp3);
++    let (file, extension, cover_in_file) = if mp3 {
++        if !is_aac {
++            return Err("This song has no AAC stream to convert to MP3; download it as M4A".into());
++        }
++        let converted = convert_to_mp3(job, &file, &prepared).await?;
++        (converted, "mp3", prepared.cover.is_some())
++    } else if is_aac {
++        let cover_in_file = file != job.staged("") && prepared.cover.is_some();
++        (file, "m4a", cover_in_file)
+     } else {
+-        extension_for_mime(&mime)
++        (file, extension_for_mime(&mime), false)
+     };
+     Ok((
+         Packaged {
+@@ -201,6 +208,33 @@ async fn run_single(
+     ))
+ }
+ 
++async fn convert_to_mp3(
++    job: &DownloadJob,
++    input: &Path,
++    prepared: &PreparedMetadata,
++) -> Result<PathBuf, String> {
++    let output = PathBuf::from(format!("{}.mp3", job.staged("").to_string_lossy()));
++    let (source, staged) = (input.to_path_buf(), output.clone());
++    let tags = prepared.tags.clone();
++    let cover = prepared.cover.clone();
++    let control = job.control.clone();
++    let converted = tokio::task::spawn_blocking(move || {
++        use std::sync::atomic::Ordering;
++        super::mp3::encode(&source, &staged, || {
++            control.cancelled.load(Ordering::Relaxed)
++        })?;
++        super::mp3::write_tags(&staged, &tags, cover.as_deref())
++    })
++    .await
++    .map_err(|error| format!("MP3 conversion stopped unexpectedly: {error}"))?;
++    if let Err(error) = converted {
++        let _ = tokio::fs::remove_file(&output).await;
++        return Err(error);
++    }
++    let _ = tokio::fs::remove_file(input).await;
++    Ok(output)
++}
++
+ async fn run_pair(
+     job: &DownloadJob,
+     source: &SourceSlot,
+diff --git a/src-tauri/src/commands/downloads/mp3.rs b/src-tauri/src/commands/downloads/mp3.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a6baef20b0a287069fdd9ae56601c361863dd364
+--- /dev/null
++++ b/src-tauri/src/commands/downloads/mp3.rs
+@@ -0,0 +1,175 @@
++//! Re-encodes a downloaded AAC song as a tagged MP3, for players that can't read M4A.
++
++use std::fs::File;
++use std::io::{BufWriter, Write};
++use std::path::Path;
++
++use lofty::config::WriteOptions;
++use lofty::picture::{MimeType, Picture, PictureType};
++use lofty::prelude::{Accessor, ItemKey};
++use lofty::tag::{Tag, TagExt, TagType};
++use mp3lame_encoder::{Bitrate, Builder, Encoder, FlushNoGap, InterleavedPcm, MonoPcm, Quality};
++use symphonia::core::codecs::audio::AudioDecoderOptions;
++use symphonia::core::errors::Error;
++use symphonia::core::formats::probe::Hint;
++use symphonia::core::formats::{FormatOptions, TrackType};
++use symphonia::core::io::MediaSourceStream;
++use symphonia::core::meta::MetadataOptions;
++
++use super::tags::DownloadTags;
++
++/// Decodes `input` (AAC in MP4) into a 192 kbps MP3 at `output`, checking `cancelled`
++/// between packets.
++pub fn encode(input: &Path, output: &Path, cancelled: impl Fn() -> bool) -> Result<(), String> {
++    let file = File::open(input).map_err(|error| format!("Could not open the song: {error}"))?;
++    let stream = MediaSourceStream::new(Box::new(file), Default::default());
++    let mut format = symphonia::default::get_probe()
++        .probe(
++            &Hint::new(),
++            stream,
++            FormatOptions::default(),
++            MetadataOptions::default(),
++        )
++        .map_err(|error| format!("Could not read the song: {error}"))?;
++    let track = format
++        .default_track(TrackType::Audio)
++        .ok_or("The song has no audio track")?;
++    let track_id = track.id;
++    let params = track
++        .codec_params
++        .as_ref()
++        .and_then(|params| params.audio())
++        .ok_or("The song's audio format is unknown")?;
++    let mut decoder = symphonia::default::get_codecs()
++        .make_audio_decoder(params, &AudioDecoderOptions::default())
++        .map_err(|error| format!("Could not decode the song: {error}"))?;
++
++    let mut writer = BufWriter::new(
++        File::create(output).map_err(|error| format!("Could not create the MP3: {error}"))?,
++    );
++    let mut encoder: Option<(Encoder, usize)> = None;
++    let mut samples: Vec<f32> = Vec::new();
++    let mut encoded: Vec<u8> = Vec::new();
++    loop {
++        if cancelled() {
++            return Err("Download cancelled".into());
++        }
++        let Some(packet) = format
++            .next_packet()
++            .map_err(|error| format!("Could not read the song: {error}"))?
++        else {
++            break;
++        };
++        if packet.track_id != track_id {
++            continue;
++        }
++        let audio = match decoder.decode(&packet) {
++            Ok(audio) => audio,
++            Err(Error::DecodeError(_)) => continue,
++            Err(error) => return Err(format!("Could not decode the song: {error}")),
++        };
++        if encoder.is_none() {
++            let channels = audio.spec().channels().count();
++            encoder = Some((new_encoder(audio.spec().rate(), channels)?, channels));
++        }
++        let Some((lame, channels)) = encoder.as_mut() else {
++            continue;
++        };
++        samples.resize(audio.samples_interleaved(), 0.0);
++        audio.copy_to_slice_interleaved(&mut samples);
++        encoded.clear();
++        encoded.reserve(mp3lame_encoder::max_required_buffer_size(
++            samples.len() / *channels,
++        ));
++        if *channels == 1 {
++            lame.encode_to_vec(MonoPcm(&samples), &mut encoded)
++        } else {
++            lame.encode_to_vec(InterleavedPcm(&samples), &mut encoded)
++        }
++        .map_err(|error| format!("MP3 encoding failed: {error}"))?;
++        writer
++            .write_all(&encoded)
++            .map_err(|error| format!("Could not write the MP3: {error}"))?;
++    }
++
++    let Some((mut lame, _)) = encoder else {
++        return Err("The song had no audio to convert".into());
++    };
++    encoded.clear();
++    encoded.reserve(mp3lame_encoder::max_required_buffer_size(1152));
++    lame.flush_to_vec::<FlushNoGap>(&mut encoded)
++        .map_err(|error| format!("MP3 encoding failed: {error}"))?;
++    writer
++        .write_all(&encoded)
++        .and_then(|()| writer.flush())
++        .map_err(|error| format!("Could not write the MP3: {error}"))
++}
++
++fn new_encoder(rate: u32, channels: usize) -> Result<Encoder, String> {
++    let setup = |error| format!("Could not set up the MP3 encoder: {error}");
++    let mut builder = Builder::new().ok_or("Could not start the MP3 encoder")?;
++    let channels = u8::try_from(channels)
++        .ok()
++        .filter(|count| (1..=2).contains(count))
++        .ok_or("Only mono and stereo songs can be saved as MP3")?;
++    builder.set_num_channels(channels).map_err(setup)?;
++    builder.set_sample_rate(rate).map_err(setup)?;
++    builder.set_brate(Bitrate::Kbps192).map_err(setup)?;
++    builder.set_quality(Quality::Good).map_err(setup)?;
++    builder.build().map_err(setup)
++}
++
++/// Writes the song's ID3 tags and cover art.
++pub fn write_tags(path: &Path, tags: &DownloadTags, cover: Option<&[u8]>) -> Result<(), String> {
++    let mut tag = Tag::new(TagType::Id3v2);
++    tag.set_title(tags.title.clone());
++    if let Some(artist) = tags.display_artist() {
++        tag.set_artist(artist);
++    }
++    if let Some(album) = &tags.album {
++        tag.set_album(album.clone());
++    }
++    if let Some(number) = tags.track_number {
++        tag.set_track(number);
++    }
++    for (key, value) in [
++        (ItemKey::AlbumArtist, &tags.album_artist),
++        (ItemKey::RecordingDate, &tags.release_date),
++        (ItemKey::UnsyncLyrics, &tags.lyrics),
++    ] {
++        if let Some(value) = value {
++            tag.insert_text(key, value.clone());
++        }
++    }
++    if let Some(jpeg) = cover {
++        tag.push_picture(
++            Picture::unchecked(jpeg.to_vec())
++                .pic_type(PictureType::CoverFront)
++                .mime_type(MimeType::Jpeg)
++                .build(),
++        );
++    }
++    tag.save_to_path(path, WriteOptions::default())
++        .map_err(|error| format!("Could not tag the MP3: {error}"))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// Needs a real song: `MP3_SAMPLE=song.m4a cargo test mp3 -- --ignored`.
++    #[test]
++    #[ignore = "needs an AAC sample"]
++    fn converts_and_tags_a_real_song() {
++        let input = std::env::var("MP3_SAMPLE").expect("MP3_SAMPLE");
++        let output = std::env::temp_dir().join("flow-mp3-test.mp3");
++        encode(Path::new(&input), &output, || false).expect("encodes");
++        let tags = DownloadTags {
++            title: "Sample".into(),
++            artists: vec!["Artist".into()],
++            ..DownloadTags::default()
++        };
++        write_tags(&output, &tags, None).expect("tags");
++        println!("{}", output.display());
++    }
++}
+diff --git a/src-tauri/src/music_brain/profile.rs b/src-tauri/src/music_brain/profile.rs
+index 24114bc1979d8e62b3fb424b85ced6a5469a90a9..71f31f9ae9c6db9a653a6be0fbecc431a7f06efd 100644
+--- a/src-tauri/src/music_brain/profile.rs
++++ b/src-tauri/src/music_brain/profile.rs
+@@ -17,12 +17,14 @@ use serde::Serialize;
+ 
+ use crate::flow_neuro::scoring::TimeBucket;
+ 
+-use super::model::MusicBrain;
++use super::model::{MusicBrain, pair_key};
+ use super::rank::heavy_rotation;
+ 
+ /// How many of each list to surface. Small, display-oriented caps.
+ const TOP_ARTISTS: usize = 12;
+ const TOP_GENRES: usize = 8;
++/// More artists than the ranked list, so the web has clusters to show.
++const WEB_ARTISTS: usize = 24;
+ const BUCKET_TOP_GENRES: usize = 4;
+ /// Probe depth for the On Repeat count (matches what the shelf would show).
+ const ON_REPEAT_PROBE: usize = 50;
+@@ -67,9 +69,24 @@ pub struct TimeOfDayBucket {
+     pub top_genres: Vec<GenreWeight>,
+ }
+ 
++/// Two artists heard in the same sessions.
++#[derive(Debug, Clone, Serialize)]
++pub struct ArtistLink {
++    pub source: String,
++    pub target: String,
++    pub weight: f64,
++}
++
++#[derive(Debug, Clone, Serialize)]
++pub struct ArtistWeb {
++    pub artists: Vec<TopArtist>,
++    pub links: Vec<ArtistLink>,
++}
++
+ #[derive(Debug, Clone, Serialize)]
+ #[serde(rename_all = "camelCase")]
+ pub struct MusicTasteProfile {
++    pub artist_web: ArtistWeb,
+     pub top_artists: Vec<TopArtist>,
+     pub top_genres: Vec<GenreWeight>,
+     pub discovery_appetite: f64,
+@@ -184,6 +201,24 @@ pub fn artist_insights(
+     })
+ }
+ 
++/// The co-listen pairs whose two artists are both in `artists`, strongest first.
++fn artist_links(brain: &MusicBrain, artists: &[TopArtist]) -> Vec<ArtistLink> {
++    let mut links = Vec::new();
++    for (index, first) in artists.iter().enumerate() {
++        for second in &artists[index + 1..] {
++            if let Some(&weight) = brain.artist_cooc.get(&pair_key(&first.key, &second.key)) {
++                links.push(ArtistLink {
++                    source: first.key.clone(),
++                    target: second.key.clone(),
++                    weight,
++                });
++            }
++        }
++    }
++    links.sort_by(|a, b| desc(a.weight, b.weight));
++    links
++}
++
+ pub fn taste_profile(brain: &MusicBrain, now_ms: u64) -> MusicTasteProfile {
+     // artist_key -> display name (first non-empty wins).
+     let mut names: HashMap<&str, &str> = HashMap::new();
+@@ -205,9 +240,9 @@ pub fn taste_profile(brain: &MusicBrain, now_ms: u64) -> MusicTasteProfile {
+         .collect();
+     let distinct_artists = ranked.len();
+     ranked.sort_by(|a, b| desc(a.1, b.1));
+-    let top_artists: Vec<TopArtist> = ranked
++    let mut web_artists: Vec<TopArtist> = ranked
+         .into_iter()
+-        .take(TOP_ARTISTS)
++        .take(WEB_ARTISTS)
+         .map(|(key, score, plays, liked)| TopArtist {
+             key: key.clone(),
+             name: names
+@@ -229,6 +264,13 @@ pub fn taste_profile(brain: &MusicBrain, now_ms: u64) -> MusicTasteProfile {
+         })
+         .collect();
+ 
++    let links = artist_links(brain, &web_artists);
++    let top_artists = web_artists.iter().take(TOP_ARTISTS).cloned().collect();
++    let artist_web = ArtistWeb {
++        artists: std::mem::take(&mut web_artists),
++        links,
++    };
++
+     // Listening rhythm: count real play timestamps into time-of-day buckets so the view is
+     // populated even without genre tags. Genre histograms (when present) label each bucket.
+     let mut bucket_plays: HashMap<TimeBucket, u32> = HashMap::new();
+@@ -253,6 +295,7 @@ pub fn taste_profile(brain: &MusicBrain, now_ms: u64) -> MusicTasteProfile {
+         .collect();
+ 
+     MusicTasteProfile {
++        artist_web,
+         top_artists,
+         top_genres: top_genres(&brain.genre_affinity, TOP_GENRES),
+         discovery_appetite: brain.discovery_appetite,
+@@ -286,6 +329,21 @@ mod tests {
+         apply_music_signal(brain, &sig, &newly_crossed(0.0, 1.0), now, None);
+     }
+ 
++    #[test]
++    fn the_artist_web_links_only_artists_heard_together() {
++        let mut brain = MusicBrain::default();
++        listen(&mut brain, "t1", "a", "A", 1_000);
++        listen(&mut brain, "t2", "b", "B", 2_000);
++        listen(&mut brain, "t3", "c", "C", 3_000);
++        brain.artist_cooc.insert(pair_key("b", "a"), 2.0);
++        brain.artist_cooc.insert(pair_key("a", "gone"), 9.0);
++
++        let web = taste_profile(&brain, 10_000).artist_web;
++        assert_eq!(web.artists.len(), 3);
++        assert_eq!(web.links.len(), 1);
++        assert_eq!(web.links[0].weight, 2.0);
++    }
++
+     #[test]
+     fn cold_start_brain_yields_an_empty_but_well_formed_profile() {
+         let p = taste_profile(&MusicBrain::default(), 10_000);
+diff --git a/src/components/downloads/dialog/MusicDownloadDialog.tsx b/src/components/downloads/dialog/MusicDownloadDialog.tsx
+index b89683003c5f337e76fb995f8161cd16851d76e6..8d63f450dbe84689d573e2a9f8b8337a74b51f66 100644
+--- a/src/components/downloads/dialog/MusicDownloadDialog.tsx
++++ b/src/components/downloads/dialog/MusicDownloadDialog.tsx
+@@ -136,20 +136,36 @@ export function MusicDownloadDialog({ track, onClose }: { track: SongItem; onClo
+         onClose={onClose}
+       />
+       <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-5 pb-4">
+-        <div role="radiogroup" aria-label={getString("download_quality")} className="grid gap-2 sm:grid-cols-2">
++        <div role="radiogroup" aria-label={getString("download_format")} className="grid grid-cols-2 gap-2">
+           <QualityCard
+-            selected={state.quality === "High"}
+-            title={getString("download_quality_high")}
+-            detail={highDetail}
+-            onSelect={() => state.setQuality("High")}
++            selected={state.format === "m4a"}
++            title="M4A"
++            detail={getString("download_format_m4a")}
++            onSelect={() => state.setFormat("m4a")}
+           />
+           <QualityCard
+-            selected={state.quality === "Low"}
+-            title={getString("download_quality_data_saver")}
+-            detail={lowDetail}
+-            onSelect={() => state.setQuality("Low")}
++            selected={state.format === "mp3"}
++            title="MP3"
++            detail={getString("download_format_mp3")}
++            onSelect={() => state.setFormat("mp3")}
+           />
+         </div>
++        {state.format === "m4a" && (
++          <div role="radiogroup" aria-label={getString("download_quality")} className="grid gap-2 sm:grid-cols-2">
++            <QualityCard
++              selected={state.quality === "High"}
++              title={getString("download_quality_high")}
++              detail={highDetail}
++              onSelect={() => state.setQuality("High")}
++            />
++            <QualityCard
++              selected={state.quality === "Low"}
++              title={getString("download_quality_data_saver")}
++              detail={lowDetail}
++              onSelect={() => state.setQuality("Low")}
++            />
++          </div>
++        )}
+         <div className="flex items-center justify-between gap-2">
+           <SectionLabel>{getString("download_saved_in_file")}</SectionLabel>
+           <span className="text-xs text-chrome-neutral-500">{getString("download_tags_hint")}</span>
+@@ -174,10 +190,12 @@ export function MusicDownloadDialog({ track, onClose }: { track: SongItem; onClo
+       </div>
+       <DialogFooter
+         fileName={state.fileName}
+-        extension="m4a"
++        extension={state.format}
+         folder={state.folder ?? defaultFolder}
+         onChangeFolder={() => void changeFolder()}
+-        sizeLabel={formatBytes(state.quality === "Low" ? state.sizes.Low : state.sizes.High)}
++        sizeLabel={formatBytes(
++          state.format === "mp3" ? state.mp3Size : state.quality === "Low" ? state.sizes.Low : state.sizes.High,
++        )}
+         starting={state.starting}
+         disabled={state.loading && !state.highKbps}
+         onCancel={onClose}
+diff --git a/src/components/persona/MusicArtistWeb.tsx b/src/components/persona/MusicArtistWeb.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..50e5fa7c19638b68e30f13dd80b4ae02e68ed4dc
+--- /dev/null
++++ b/src/components/persona/MusicArtistWeb.tsx
+@@ -0,0 +1,103 @@
++import { useMemo, useState, type KeyboardEvent } from "react";
++import { useNavigate } from "react-router-dom";
++
++import { WEB_HEIGHT, WEB_WIDTH, layoutArtistWeb } from "../../lib/artistWebLayout";
++import { getString } from "../../lib/i18n/index";
++import type { MusicTasteProfile } from "../../types/music";
++
++interface MusicArtistWebProps {
++  profile: MusicTasteProfile;
++}
++
++export function MusicArtistWeb({ profile }: MusicArtistWebProps) {
++  const navigate = useNavigate();
++  const [active, setActive] = useState<string | null>(null);
++  const links = useMemo(() => profile.artistWeb?.links ?? [], [profile.artistWeb]);
++  const nodes = useMemo(() => layoutArtistWeb(profile.artistWeb?.artists ?? [], links), [profile.artistWeb, links]);
++  const byKey = new Map(nodes.map((node) => [node.artist.key, node]));
++  const maxWeight = Math.max(1, ...links.map((link) => link.weight));
++  const near = new Set(
++    links
++      .filter((link) => link.source === active || link.target === active)
++      .flatMap((link) => [link.source, link.target]),
++  );
++  const strongest = links[0];
++
++  return (
++    <section className="flex w-full flex-col rounded-2xl border border-[var(--color-outline-variant)] bg-[var(--color-surface-container-low)] p-6">
++      <h3 className="text-lg font-semibold text-[var(--color-on-surface)]">{getString("music_web_title")}</h3>
++      <p className="text-sm text-[var(--color-on-surface-variant)]">{getString("music_web_desc")}</p>
++
++      {nodes.length === 0 ? (
++        <p className="mt-6 text-sm text-[var(--color-on-surface-variant)]">{getString("music_no_artists_yet")}</p>
++      ) : (
++        <>
++          <svg viewBox={`0 0 ${WEB_WIDTH} ${WEB_HEIGHT}`} className="mt-4 h-auto w-full select-none">
++            {links.map((link) => {
++              const a = byKey.get(link.source);
++              const b = byKey.get(link.target);
++              if (!a || !b) return null;
++              const lit = link.source === active || link.target === active;
++              return (
++                <line
++                  key={`${link.source}|${link.target}`}
++                  x1={a.x}
++                  y1={a.y}
++                  x2={b.x}
++                  y2={b.y}
++                  stroke={lit ? "var(--color-primary)" : "var(--color-on-surface-variant)"}
++                  strokeWidth={1 + (3 * link.weight) / maxWeight}
++                  opacity={active === null ? 0.5 : lit ? 1 : 0.1}
++                />
++              );
++            })}
++            {nodes.map(({ artist, x, y, radius }) => {
++              const dimmed = active !== null && artist.key !== active && !near.has(artist.key);
++              const open = artist.idKeyed ? () => navigate(`/music/artist/${artist.key}`) : undefined;
++              return (
++                <g
++                  key={artist.key}
++                  tabIndex={0}
++                  role={open ? "link" : "img"}
++                  aria-label={getString("music_web_node", artist.name, artist.plays)}
++                  onMouseEnter={() => setActive(artist.key)}
++                  onMouseLeave={() => setActive(null)}
++                  onFocus={() => setActive(artist.key)}
++                  onBlur={() => setActive(null)}
++                  onClick={open}
++                  onKeyDown={(event: KeyboardEvent) => {
++                    if (event.key === "Enter") open?.();
++                  }}
++                  opacity={dimmed ? 0.25 : 1}
++                  className={open ? "cursor-pointer" : undefined}
++                >
++                  <title>{getString("music_web_node", artist.name, artist.plays)}</title>
++                  <circle
++                    cx={x}
++                    cy={y}
++                    r={radius}
++                    fill="var(--color-primary)"
++                    fillOpacity={artist.liked ? 0.9 : 0.5}
++                    stroke="var(--color-primary)"
++                  />
++                  <text x={x} y={y + radius + 14} textAnchor="middle" fontSize={13} fill="var(--color-on-surface)">
++                    {artist.name.length > 20 ? `${artist.name.slice(0, 19)}…` : artist.name}
++                  </text>
++                </g>
++              );
++            })}
++          </svg>
++          <p className="mt-2 text-xs text-[var(--color-on-surface-variant)]">
++            {getString("music_web_summary", nodes.length, links.length)}
++            {strongest &&
++              ` · ${getString(
++                "music_web_strongest",
++                byKey.get(strongest.source)?.artist.name ?? "",
++                byKey.get(strongest.target)?.artist.name ?? "",
++              )}`}
++          </p>
++        </>
++      )}
++    </section>
++  );
++}
+diff --git a/src/lib/about/thirdPartyNotices.json b/src/lib/about/thirdPartyNotices.json
+index 28e8a86baa24377b243d8cd0f814991e8e871ebc..a00b16c87de42f64677fa65b853df76d7177a341 100644
+--- a/src/lib/about/thirdPartyNotices.json
++++ b/src/lib/about/thirdPartyNotices.json
+@@ -6,22 +6,22 @@
+   ["@reduxjs/toolkit","2.13.0","MIT"],
+   ["@standard-schema/spec","1.1.0","MIT"],
+   ["@standard-schema/utils","0.3.0","MIT"],
+-  ["@svta/cml-608","1.0.2","Apache-2.0"],
+-  ["@svta/cml-cmcd","2.3.2","Apache-2.0"],
+-  ["@svta/cml-cmsd","1.0.6","Apache-2.0"],
+-  ["@svta/cml-cta","1.0.6","Apache-2.0"],
+-  ["@svta/cml-dash","1.0.6","Apache-2.0"],
+-  ["@svta/cml-id3","1.0.6","Apache-2.0"],
+-  ["@svta/cml-request","1.0.12","Apache-2.0"],
+-  ["@svta/cml-structured-field-values","1.1.3","Apache-2.0"],
+-  ["@svta/cml-utils","1.5.0","Apache-2.0"],
+-  ["@svta/cml-xml","1.1.4","Apache-2.0"],
++  ["@svta/cml-608","1.1.0","Apache-2.0"],
++  ["@svta/cml-cmcd","2.8.2","Apache-2.0"],
++  ["@svta/cml-cmsd","1.1.1","Apache-2.0"],
++  ["@svta/cml-cta","1.0.9","Apache-2.0"],
++  ["@svta/cml-dash","1.0.9","Apache-2.0"],
++  ["@svta/cml-id3","1.0.9","Apache-2.0"],
++  ["@svta/cml-request","1.0.21","Apache-2.0"],
++  ["@svta/cml-structured-field-values","1.1.6","Apache-2.0"],
++  ["@svta/cml-utils","1.6.1","Apache-2.0"],
++  ["@svta/cml-xml","1.2.1","Apache-2.0"],
+   ["@tauri-apps/api","2.12.4","Apache-2.0 OR MIT"],
+-  ["@tauri-apps/plugin-deep-link","2.6.2","MIT OR Apache-2.0"],
+-  ["@tauri-apps/plugin-dialog","2.8.3","MIT OR Apache-2.0"],
++  ["@tauri-apps/plugin-deep-link","2.6.3","MIT OR Apache-2.0"],
++  ["@tauri-apps/plugin-dialog","2.8.4","MIT OR Apache-2.0"],
+   ["@tauri-apps/plugin-os","2.4.0","MIT OR Apache-2.0"],
+   ["@tauri-apps/plugin-process","2.4.0","MIT OR Apache-2.0"],
+-  ["@tauri-apps/plugin-updater","2.14.0","MIT OR Apache-2.0"],
++  ["@tauri-apps/plugin-updater","2.14.1","MIT OR Apache-2.0"],
+   ["@types/d3-array","3.2.2","MIT"],
+   ["@types/d3-color","3.1.3","MIT"],
+   ["@types/d3-ease","3.0.2","MIT"],
+@@ -47,7 +47,6 @@
+   ["android_system_properties","0.1.6","MIT OR Apache-2.0"],
+   ["anyhow","1.0.104","MIT OR Apache-2.0"],
+   ["apple-native-keyring-store","1.0.2","MIT OR Apache-2.0"],
+-  ["arbitrary","1.5.0","MIT OR Apache-2.0"],
+   ["arrayvec","0.7.8","MIT OR Apache-2.0"],
+   ["assert-json-diff","2.0.2","MIT"],
+   ["async-broadcast","0.7.2","MIT OR Apache-2.0"],
+@@ -71,7 +70,6 @@
+   ["base64","0.21.7","MIT OR Apache-2.0"],
+   ["base64","0.22.1","MIT OR Apache-2.0"],
+   ["base64","0.23.1","MIT OR Apache-2.0"],
+-  ["bcp-47-match","2.0.3","MIT"],
+   ["bip39","3.0.0","CC0-1.0"],
+   ["bit-set","0.8.0","Apache-2.0 OR MIT"],
+   ["bit-vec","0.8.0","Apache-2.0 OR MIT"],
+@@ -119,6 +117,7 @@
+   ["const-oid","0.10.2","Apache-2.0 OR MIT"],
+   ["const-random","0.1.18","MIT OR Apache-2.0"],
+   ["const-random-macro","0.1.16","MIT OR Apache-2.0"],
++  ["constant_time_eq","0.6.1","CC0-1.0 OR MIT-0 OR Apache-2.0"],
+   ["cookie","0.18.2","MIT OR Apache-2.0"],
+   ["cookie","1.1.1","MIT"],
+   ["core_detect","1.0.0","MIT/Apache-2.0"],
+@@ -164,9 +163,9 @@
+   ["darling_core","0.24.1","MIT"],
+   ["darling_macro","0.20.11","MIT"],
+   ["darling_macro","0.24.1","MIT"],
+-  ["dashjs","5.2.1","BSD-3-Clause"],
++  ["dashjs","5.3.0","BSD-3-Clause"],
+   ["data-encoding","2.11.1","MIT"],
+-  ["dav-server","0.11.0","Apache-2.0"],
++  ["dav-server","0.12.0","Apache-2.0"],
+   ["dbus","0.9.12","Apache-2.0/MIT"],
+   ["deadpool","0.12.3","MIT OR Apache-2.0"],
+   ["deadpool-runtime","0.1.4","MIT OR Apache-2.0"],
+@@ -175,7 +174,6 @@
+   ["defmt-macros","1.2.0","MIT OR Apache-2.0"],
+   ["defmt-parser","1.1.0","MIT OR Apache-2.0"],
+   ["deranged","0.5.9","MIT OR Apache-2.0"],
+-  ["derive_arbitrary","1.5.0","MIT OR Apache-2.0"],
+   ["derive_builder","0.20.2","MIT OR Apache-2.0"],
+   ["derive_builder_core","0.20.2","MIT OR Apache-2.0"],
+   ["derive_builder_macro","0.20.2","MIT OR Apache-2.0"],
+@@ -208,7 +206,7 @@
+   ["either","1.19.0","MIT OR Apache-2.0"],
+   ["embed_plist","1.2.2","MIT OR Apache-2.0"],
+   ["embed-resource","3.0.12","MIT"],
+-  ["encoding_rs","0.8.42","(Apache-2.0 OR MIT) AND BSD-3-Clause"],
++  ["encoding_rs","0.8.44","(Apache-2.0 OR MIT) AND BSD-3-Clause"],
+   ["endi","1.1.1","MIT"],
+   ["enumflags2","0.7.12","MIT OR Apache-2.0"],
+   ["enumflags2_derive","0.7.12","MIT OR Apache-2.0"],
+@@ -228,7 +226,7 @@
+   ["field-offset","0.3.6","MIT OR Apache-2.0"],
+   ["filetime","0.2.29","MIT/Apache-2.0"],
+   ["find-msvc-tools","0.1.15","MIT OR Apache-2.0"],
+-  ["flate2","1.1.10","MIT OR Apache-2.0"],
++  ["flate2","1.1.11","MIT OR Apache-2.0"],
+   ["flume","0.12.0","Apache-2.0/MIT"],
+   ["fnv","1.0.7","Apache-2.0 / MIT"],
+   ["foldhash","0.2.0","Zlib"],
+@@ -236,7 +234,7 @@
+   ["foreign-types-macros","0.2.4","MIT/Apache-2.0"],
+   ["foreign-types-shared","0.3.1","MIT/Apache-2.0"],
+   ["form_urlencoded","1.2.2","MIT OR Apache-2.0"],
+-  ["framer-motion","14.6.0","MIT"],
++  ["framer-motion","14.13.0","MIT"],
+   ["fs_extra","1.3.0","MIT"],
+   ["futures","0.3.34","MIT OR Apache-2.0"],
+   ["futures-channel","0.3.34","MIT OR Apache-2.0"],
+@@ -288,7 +286,7 @@
+   ["hex","0.4.3","MIT OR Apache-2.0"],
+   ["hex-conservative","0.2.3","CC0-1.0"],
+   ["hkdf","0.13.0","MIT OR Apache-2.0"],
+-  ["hls.js","1.7.3","Apache-2.0"],
++  ["hls.js","1.7.4","Apache-2.0"],
+   ["hmac","0.13.0","MIT OR Apache-2.0"],
+   ["hpke","0.15.1","MIT/Apache-2.0"],
+   ["html-entities","2.6.0","MIT"],
+@@ -375,12 +373,12 @@
+   ["lofty_attr","0.13.0","MIT OR Apache-2.0"],
+   ["log","0.4.34","MIT OR Apache-2.0"],
+   ["lru-slab","0.1.3","MIT OR Apache-2.0 OR Zlib"],
+-  ["lucide-react","1.61.0","ISC"],
++  ["lucide-react","1.72.0","ISC"],
+   ["mac-notification-sys","0.6.15","MIT/Apache-2.0"],
+   ["markup5ever","0.39.0","MIT OR Apache-2.0"],
+   ["matchers","0.2.0","MIT"],
+   ["md-5","0.11.0","MIT OR Apache-2.0"],
+-  ["mdns-sd","0.21.6","Apache-2.0 OR MIT"],
++  ["mdns-sd","0.21.7","Apache-2.0 OR MIT"],
+   ["memchr","2.8.3","Unlicense OR MIT"],
+   ["memoffset","0.9.1","MIT"],
+   ["mime","0.3.17","MIT OR Apache-2.0"],
+@@ -389,10 +387,12 @@
+   ["miniz_oxide","0.8.9","MIT OR Zlib OR Apache-2.0"],
+   ["miniz_oxide","0.9.1","MIT OR Zlib OR Apache-2.0"],
+   ["mio","1.2.4","MIT"],
+-  ["motion-dom","14.6.0","MIT"],
+-  ["motion-utils","14.6.0","MIT"],
++  ["motion-dom","14.13.0","MIT"],
++  ["motion-utils","14.7.0","MIT"],
+   ["moxcms","0.8.1","BSD-3-Clause OR Apache-2.0"],
+-  ["mp4-atom","0.17.0","MIT OR Apache-2.0"],
++  ["mp3lame-encoder","0.3.0","LGPL-3.0"],
++  ["mp3lame-sys","0.2.1","LGPL-3.0"],
++  ["mp4-atom","0.17.1","MIT OR Apache-2.0"],
+   ["muda","0.20.0","Apache-2.0 OR MIT"],
+   ["multiversion_no_op","1.0.0","Apache-2.0 OR MIT"],
+   ["ndk","0.9.0","MIT OR Apache-2.0"],
+@@ -467,7 +467,6 @@
+   ["portable-atomic-util","0.2.8","Apache-2.0 OR MIT"],
+   ["potential_utf","0.1.6","Unicode-3.0"],
+   ["powerfmt","0.2.1","MIT OR Apache-2.0"],
+-  ["ppv-lite86","0.2.21","MIT OR Apache-2.0"],
+   ["precomputed-hash","0.1.1","MIT"],
+   ["proc-macro-crate","1.3.1","MIT OR Apache-2.0"],
+   ["proc-macro-crate","2.0.2","MIT OR Apache-2.0"],
+@@ -486,10 +485,7 @@
+   ["quote","1.0.47","MIT OR Apache-2.0"],
+   ["r-efi","5.3.0","MIT OR Apache-2.0 OR LGPL-2.1-or-later"],
+   ["r-efi","6.0.0","MIT OR Apache-2.0 OR LGPL-2.1-or-later"],
+-  ["rand","0.9.5","MIT OR Apache-2.0"],
+   ["rand","0.10.3","MIT OR Apache-2.0"],
+-  ["rand_chacha","0.9.0","MIT OR Apache-2.0"],
+-  ["rand_core","0.9.5","MIT OR Apache-2.0"],
+   ["rand_core","0.10.1","MIT OR Apache-2.0"],
+   ["rand_pcg","0.10.2","MIT OR Apache-2.0"],
+   ["rand_xorshift","0.5.0","MIT OR Apache-2.0"],
+@@ -498,8 +494,8 @@
+   ["react-dom","19.3.1","MIT"],
+   ["react-is","19.2.7","MIT"],
+   ["react-redux","9.3.0","MIT"],
+-  ["react-router","7.18.4","MIT"],
+-  ["react-router-dom","7.18.4","MIT"],
++  ["react-router","7.18.5","MIT"],
++  ["react-router-dom","7.18.5","MIT"],
+   ["recharts","3.10.1","MIT"],
+   ["redox_syscall","0.5.18","MIT"],
+   ["redox_users","0.5.3","MIT"],
+@@ -509,12 +505,13 @@
+   ["ref-cast-impl","1.0.27","MIT OR Apache-2.0"],
+   ["regex","1.13.1","MIT OR Apache-2.0"],
+   ["regex-automata","0.4.18","MIT OR Apache-2.0"],
++  ["regex-lite","0.1.9","MIT OR Apache-2.0"],
+   ["regex-syntax","0.8.11","MIT OR Apache-2.0"],
+   ["reqwest","0.13.5","MIT OR Apache-2.0"],
+   ["reselect","5.2.0","MIT"],
+-  ["rfd","0.16.0","MIT"],
++  ["rfd","0.17.2","MIT"],
+   ["ring","0.17.14","Apache-2.0 AND ISC"],
+-  ["rust-ini","0.21.1","MIT"],
++  ["rust-ini","0.21.3","MIT"],
+   ["rustc_version","0.4.1","MIT OR Apache-2.0"],
+   ["rustc-hash","2.1.3","Apache-2.0 OR MIT"],
+   ["rustix","1.1.5","Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT"],
+@@ -523,7 +520,7 @@
+   ["rustls-pki-types","1.15.1","MIT OR Apache-2.0"],
+   ["rustls-platform-verifier","0.7.1","MIT OR Apache-2.0"],
+   ["rustls-platform-verifier-android","0.2.0","MIT OR Apache-2.0"],
+-  ["rustls-webpki","0.103.15","ISC"],
++  ["rustls-webpki","0.103.16","ISC"],
+   ["rustversion","1.0.23","MIT OR Apache-2.0"],
+   ["ryu","1.0.23","Apache-2.0 OR BSL-1.0"],
+   ["same-file","1.0.6","Unlicense/MIT"],
+@@ -555,7 +552,7 @@
+   ["serialize-to-javascript","0.1.2","MIT OR Apache-2.0"],
+   ["serialize-to-javascript-impl","0.1.2","MIT OR Apache-2.0"],
+   ["servo_arc","0.4.3","MIT OR Apache-2.0"],
+-  ["set-cookie-parser","2.7.2","MIT"],
++  ["set-cookie-parser","2.7.3","MIT"],
+   ["sha1","0.10.7","MIT OR Apache-2.0"],
+   ["sha1","0.11.0","MIT OR Apache-2.0"],
+   ["sha2","0.10.9","MIT OR Apache-2.0"],
+@@ -593,6 +590,12 @@
+   ["subtle","2.6.1","BSD-3-Clause"],
+   ["swift-rs","1.0.9","MIT OR Apache-2.0"],
+   ["symlink","0.1.0","MIT/Apache-2.0"],
++  ["symphonia","0.6.1","MPL-2.0"],
++  ["symphonia-codec-aac","0.6.1","MPL-2.0"],
++  ["symphonia-common","0.6.1","MPL-2.0"],
++  ["symphonia-core","0.6.1","MPL-2.0"],
++  ["symphonia-format-isomp4","0.6.1","MPL-2.0"],
++  ["symphonia-metadata","0.6.1","MPL-2.0"],
+   ["syn","1.0.109","MIT OR Apache-2.0"],
+   ["syn","2.0.119","MIT OR Apache-2.0"],
+   ["syn","3.0.9","MIT OR Apache-2.0"],
+@@ -611,16 +614,16 @@
+   ["tauri-codegen","2.7.4","Apache-2.0 OR MIT"],
+   ["tauri-macros","2.7.4","Apache-2.0 OR MIT"],
+   ["tauri-plugin","2.7.2","Apache-2.0 OR MIT"],
+-  ["tauri-plugin-deep-link","2.6.2","Apache-2.0 OR MIT"],
+-  ["tauri-plugin-dialog","2.8.3","Apache-2.0 OR MIT"],
++  ["tauri-plugin-deep-link","2.6.3","Apache-2.0 OR MIT"],
++  ["tauri-plugin-dialog","2.8.4","Apache-2.0 OR MIT"],
+   ["tauri-plugin-fs","2.7.1","Apache-2.0 OR MIT"],
+   ["tauri-plugin-global-shortcut","2.4.1","Apache-2.0 OR MIT"],
+-  ["tauri-plugin-notification","2.7.0","Apache-2.0 OR MIT"],
+-  ["tauri-plugin-opener","2.7.2","Apache-2.0 OR MIT"],
++  ["tauri-plugin-notification","2.8.1","Apache-2.0 OR MIT"],
++  ["tauri-plugin-opener","2.7.3","Apache-2.0 OR MIT"],
+   ["tauri-plugin-os","2.4.0","Apache-2.0 OR MIT"],
+   ["tauri-plugin-process","2.4.0","Apache-2.0 OR MIT"],
+-  ["tauri-plugin-single-instance","2.5.4","Apache-2.0 OR MIT"],
+-  ["tauri-plugin-updater","2.14.0","Apache-2.0 OR MIT"],
++  ["tauri-plugin-single-instance","2.5.5","Apache-2.0 OR MIT"],
++  ["tauri-plugin-updater","2.14.1","Apache-2.0 OR MIT"],
+   ["tauri-plugin-window-state","2.5.0","Apache-2.0 OR MIT"],
+   ["tauri-runtime","2.12.2","Apache-2.0 OR MIT"],
+   ["tauri-runtime-wry","2.12.3","Apache-2.0 OR MIT"],
+@@ -668,11 +671,12 @@
+   ["tracing-subscriber","0.3.23","MIT"],
+   ["trash","5.3.0","MIT"],
+   ["tray-icon","0.25.1","MIT OR Apache-2.0"],
+-  ["trim-in-place","0.1.8","MIT"],
+   ["try-lock","0.2.5","MIT"],
+   ["ts-custom-error","3.3.1","MIT"],
+   ["tslib","2.8.1","0BSD"],
++  ["tslib","2.9.1","0BSD"],
+   ["tungstenite","0.30.0","MIT OR Apache-2.0"],
++  ["typed-path","0.13.0","MIT OR Apache-2.0"],
+   ["typeid","1.0.3","MIT OR Apache-2.0"],
+   ["typenum","1.20.1","MIT OR Apache-2.0"],
+   ["uds_windows","1.2.1","MIT"],
+@@ -691,13 +695,13 @@
+   ["use-sync-external-store","1.7.0","MIT"],
+   ["utf8_iter","1.0.4","Apache-2.0 OR MIT"],
+   ["uuid","0.8.2","Apache-2.0 OR MIT"],
+-  ["uuid","1.29.0","Apache-2.0 OR MIT"],
++  ["uuid","1.29.2","Apache-2.0 OR MIT"],
+   ["valuable","0.1.1","MIT"],
+   ["vcpkg","0.2.15","MIT/Apache-2.0"],
+   ["version_check","0.9.5","MIT/Apache-2.0"],
+   ["version-compare","0.2.1","MIT"],
+   ["victory-vendor","37.3.6","MIT AND ISC"],
+-  ["virtua","0.53.6","MIT"],
++  ["virtua","0.54.2","MIT"],
+   ["vswhom","0.1.0","MIT"],
+   ["vswhom-sys","0.1.3","MIT"],
+   ["walkdir","2.5.0","Unlicense/MIT"],
+@@ -729,27 +733,19 @@
+   ["windows","0.62.2","MIT OR Apache-2.0"],
+   ["windows_aarch64_gnullvm","0.42.2","MIT OR Apache-2.0"],
+   ["windows_aarch64_gnullvm","0.52.6","MIT OR Apache-2.0"],
+-  ["windows_aarch64_gnullvm","0.53.1","MIT OR Apache-2.0"],
+   ["windows_aarch64_msvc","0.42.2","MIT OR Apache-2.0"],
+   ["windows_aarch64_msvc","0.52.6","MIT OR Apache-2.0"],
+-  ["windows_aarch64_msvc","0.53.1","MIT OR Apache-2.0"],
+   ["windows_i686_gnu","0.42.2","MIT OR Apache-2.0"],
+   ["windows_i686_gnu","0.52.6","MIT OR Apache-2.0"],
+-  ["windows_i686_gnu","0.53.1","MIT OR Apache-2.0"],
+   ["windows_i686_gnullvm","0.52.6","MIT OR Apache-2.0"],
+-  ["windows_i686_gnullvm","0.53.1","MIT OR Apache-2.0"],
+   ["windows_i686_msvc","0.42.2","MIT OR Apache-2.0"],
+   ["windows_i686_msvc","0.52.6","MIT OR Apache-2.0"],
+-  ["windows_i686_msvc","0.53.1","MIT OR Apache-2.0"],
+   ["windows_x86_64_gnu","0.42.2","MIT OR Apache-2.0"],
+   ["windows_x86_64_gnu","0.52.6","MIT OR Apache-2.0"],
+-  ["windows_x86_64_gnu","0.53.1","MIT OR Apache-2.0"],
+   ["windows_x86_64_gnullvm","0.42.2","MIT OR Apache-2.0"],
+   ["windows_x86_64_gnullvm","0.52.6","MIT OR Apache-2.0"],
+-  ["windows_x86_64_gnullvm","0.53.1","MIT OR Apache-2.0"],
+   ["windows_x86_64_msvc","0.42.2","MIT OR Apache-2.0"],
+   ["windows_x86_64_msvc","0.52.6","MIT OR Apache-2.0"],
+-  ["windows_x86_64_msvc","0.53.1","MIT OR Apache-2.0"],
+   ["windows-collections","0.3.2","MIT OR Apache-2.0"],
+   ["windows-core","0.62.2","MIT OR Apache-2.0"],
+   ["windows-future","0.3.2","MIT OR Apache-2.0"],
+@@ -768,11 +764,9 @@
+   ["windows-sys","0.45.0","MIT OR Apache-2.0"],
+   ["windows-sys","0.52.0","MIT OR Apache-2.0"],
+   ["windows-sys","0.59.0","MIT OR Apache-2.0"],
+-  ["windows-sys","0.60.2","MIT OR Apache-2.0"],
+   ["windows-sys","0.61.2","MIT OR Apache-2.0"],
+   ["windows-targets","0.42.2","MIT OR Apache-2.0"],
+   ["windows-targets","0.52.6","MIT OR Apache-2.0"],
+-  ["windows-targets","0.53.5","MIT OR Apache-2.0"],
+   ["windows-threading","0.2.1","MIT OR Apache-2.0"],
+   ["windows-version","0.1.7","MIT OR Apache-2.0"],
+   ["winnow","0.5.40","MIT"],
+@@ -799,8 +793,6 @@
+   ["zbus_names","4.3.5","MIT"],
+   ["zbus-secret-service-keyring-store","1.0.1","MIT OR Apache-2.0"],
+   ["zcheapstr","1.1.0","MIT"],
+-  ["zerocopy","0.8.63","BSD-2-Clause OR Apache-2.0 OR MIT"],
+-  ["zerocopy-derive","0.8.63","BSD-2-Clause OR Apache-2.0 OR MIT"],
+   ["zerofrom","0.1.8","Unicode-3.0"],
+   ["zerofrom-derive","0.1.8","Unicode-3.0"],
+   ["zeroize","1.9.1","Apache-2.0 OR MIT"],
+@@ -808,12 +800,12 @@
+   ["zerotrie","0.2.5","Unicode-3.0"],
+   ["zerovec","0.11.8","Unicode-3.0"],
+   ["zerovec-derive","0.11.6","Unicode-3.0"],
+-  ["zip","4.6.1","MIT"],
++  ["zip","9.5.1","MIT"],
+   ["zlib-rs","0.6.8","Zlib"],
+   ["zmij","1.0.23","MIT"],
+   ["zune-core","0.5.3","MIT OR Apache-2.0 OR Zlib"],
+   ["zune-jpeg","0.5.15","MIT OR Apache-2.0 OR Zlib"],
+-  ["zustand","5.0.16","MIT"],
++  ["zustand","5.1.0","MIT"],
+   ["zvariant","5.15.1","MIT"],
+   ["zvariant_derive","5.15.1","MIT"],
+   ["zvariant_utils","4.2.0","MIT"]
+diff --git a/src/lib/api/downloads.ts b/src/lib/api/downloads.ts
+index 5031bf61b67c5178545e45d792f26cf94108a807..a8c679aa78c2f7ef5f92da3037dc2ef24f0a82fe 100644
+--- a/src/lib/api/downloads.ts
++++ b/src/lib/api/downloads.ts
+@@ -74,6 +74,8 @@ export interface SubtitleChoice {
+ export interface MusicSelection {
+   quality: MusicAudioQuality;
+   preferAac: boolean;
++  /** Convert the finished song to MP3. */
++  mp3?: boolean;
+ }
+ 
+ export interface DownloadStarted {
+diff --git a/src/lib/artistWebLayout.test.ts b/src/lib/artistWebLayout.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..fdce5feccc37ef1053fcd5f80e5fdadb3efc2192
+--- /dev/null
++++ b/src/lib/artistWebLayout.test.ts
+@@ -0,0 +1,29 @@
++import { describe, expect, it } from "vitest";
++
++import { WEB_HEIGHT, WEB_WIDTH, layoutArtistWeb } from "./artistWebLayout";
++
++const artist = (key: string, plays: number) => ({ key, name: key, score: 0.5, plays, liked: false, idKeyed: false });
++
++describe("layoutArtistWeb", () => {
++  const artists = Array.from({ length: 24 }, (_, i) => artist(`a${i}`, 24 - i));
++  const links = [{ source: "a0", target: "a23", weight: 5 }];
++
++  it("keeps every artist inside the drawing, the same way each time", () => {
++    const nodes = layoutArtistWeb(artists, links);
++    expect(nodes).toEqual(layoutArtistWeb(artists, links));
++    for (const node of nodes) {
++      expect(node.x).toBeGreaterThanOrEqual(0);
++      expect(node.x).toBeLessThanOrEqual(WEB_WIDTH);
++      expect(node.y).toBeGreaterThanOrEqual(0);
++      expect(node.y).toBeLessThanOrEqual(WEB_HEIGHT);
++    }
++  });
++
++  it("draws linked artists closer and more played ones bigger", () => {
++    const distance = (nodes: ReturnType<typeof layoutArtistWeb>) =>
++      Math.hypot(nodes[0]!.x - nodes[23]!.x, nodes[0]!.y - nodes[23]!.y);
++    expect(distance(layoutArtistWeb(artists, links))).toBeLessThan(distance(layoutArtistWeb(artists, [])));
++    const [first, , last] = layoutArtistWeb([artist("x", 9), artist("y", 4), artist("z", 1)], []);
++    expect(first!.radius).toBeGreaterThan(last!.radius);
++  });
++});
+diff --git a/src/lib/artistWebLayout.ts b/src/lib/artistWebLayout.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..47ddb143999cb435644b84ad443a82f793869d1a
+--- /dev/null
++++ b/src/lib/artistWebLayout.ts
+@@ -0,0 +1,99 @@
++import type { MusicArtistLink, MusicTopArtist } from "../types/music";
++
++export const WEB_WIDTH = 900;
++export const WEB_HEIGHT = 600;
++const MARGIN = 60;
++const STEPS = 300;
++const LABEL_WIDTH = 110;
++const LABEL_HEIGHT = 20;
++
++export interface WebNode {
++  artist: MusicTopArtist;
++  x: number;
++  y: number;
++  radius: number;
++}
++
++/**
++ * A small force layout: artists push apart, linked ones pull together. It starts from a
++ * spiral in rank order and uses no randomness, so the same taste always draws the same web.
++ */
++export function layoutArtistWeb(artists: MusicTopArtist[], links: MusicArtistLink[]): WebNode[] {
++  const maxPlays = Math.max(1, ...artists.map((artist) => artist.plays));
++  const maxWeight = Math.max(1, ...links.map((link) => link.weight));
++  const nodes = artists.map((artist, index) => {
++    const angle = index * 2.4;
++    const distance = 40 + 45 * Math.sqrt(index);
++    return {
++      artist,
++      x: WEB_WIDTH / 2 + distance * Math.cos(angle) * 1.4,
++      y: WEB_HEIGHT / 2 + distance * Math.sin(angle),
++      radius: 8 + 20 * Math.sqrt(artist.plays / maxPlays),
++    };
++  });
++  const byKey = new Map(nodes.map((node) => [node.artist.key, node]));
++
++  for (let step = 0; step < STEPS; step++) {
++    const cooling = 1 - step / STEPS;
++    const moves = nodes.map((node) => ({
++      x: (WEB_WIDTH / 2 - node.x) * 0.01,
++      y: (WEB_HEIGHT / 2 - node.y) * 0.015,
++    }));
++    for (let i = 0; i < nodes.length; i++) {
++      for (let j = i + 1; j < nodes.length; j++) {
++        const dx = nodes[i]!.x - nodes[j]!.x || 0.1;
++        const dy = nodes[i]!.y - nodes[j]!.y || 0.1;
++        const push = 600 / Math.max(400, dx * dx + dy * dy);
++        moves[i]!.x += dx * push * 0.1;
++        moves[i]!.y += dy * push * 0.1;
++        moves[j]!.x -= dx * push * 0.1;
++        moves[j]!.y -= dy * push * 0.1;
++      }
++    }
++    for (const link of links) {
++      const a = byKey.get(link.source);
++      const b = byKey.get(link.target);
++      if (!a || !b) continue;
++      const pull = 0.02 * (0.3 + link.weight / maxWeight);
++      const dx = b.x - a.x;
++      const dy = b.y - a.y;
++      const moveA = moves[nodes.indexOf(a)]!;
++      const moveB = moves[nodes.indexOf(b)]!;
++      moveA.x += dx * pull;
++      moveA.y += dy * pull;
++      moveB.x -= dx * pull;
++      moveB.y -= dy * pull;
++    }
++    nodes.forEach((node, index) => {
++      const limit = 20 * cooling;
++      node.x += Math.max(-limit, Math.min(limit, moves[index]!.x));
++      node.y += Math.max(-limit, Math.min(limit, moves[index]!.y));
++      node.x = Math.max(MARGIN, Math.min(WEB_WIDTH - MARGIN, node.x));
++      node.y = Math.max(MARGIN, Math.min(WEB_HEIGHT - MARGIN, node.y));
++    });
++    separate(nodes);
++  }
++  return nodes;
++}
++
++/** Keeps circles and the names under them from landing on each other. */
++function separate(nodes: WebNode[]) {
++  for (let i = 0; i < nodes.length; i++) {
++    for (let j = i + 1; j < nodes.length; j++) {
++      const a = nodes[i]!;
++      const b = nodes[j]!;
++      const overlapX = LABEL_WIDTH - Math.abs(a.x - b.x);
++      const overlapY = a.radius + b.radius + LABEL_HEIGHT - Math.abs(a.y - b.y);
++      if (overlapX <= 0 || overlapY <= 0) continue;
++      if (overlapX / LABEL_WIDTH < overlapY / (a.radius + b.radius + LABEL_HEIGHT)) {
++        const shift = (overlapX / 2) * (a.x < b.x ? -1 : 1);
++        a.x += shift;
++        b.x -= shift;
++      } else {
++        const shift = (overlapY / 2) * (a.y < b.y ? -1 : 1);
++        a.y += shift;
++        b.y -= shift;
++      }
++    }
++  }
++}
+diff --git a/src/lib/downloadActions.ts b/src/lib/downloadActions.ts
+index 8ec26f1f0aa2ecace31399670222963bfbb2f6d2..767c121c68789b8da8f4e15d7f8be7766282c40f 100644
+--- a/src/lib/downloadActions.ts
++++ b/src/lib/downloadActions.ts
+@@ -38,6 +38,7 @@ export function defaultSubtitle(values: SettingsValues): SubtitleChoice | undefi
+ }
+ 
+ export interface DownloadOverrides {
++  mp3?: boolean;
+   destinationDirectory?: string;
+   collectionDbId?: number;
+   /** The song's place in the album being downloaded. */
+@@ -121,7 +122,7 @@ export function musicDownloadRequest(
+ ): StartDownloadRequest {
+   return {
+     videoId: track.videoId ?? track.id,
+-    music: { quality: musicDownloadQuality(values), preferAac: true },
++    music: { quality: musicDownloadQuality(values), preferAac: true, ...(overrides.mp3 && { mp3: true }) },
+     title: overrides.title?.trim() || track.title,
+     mediaKind: "music",
+     qualityLabel,
+diff --git a/src/lib/i18n/strings.json b/src/lib/i18n/strings.json
+index 75336189b912cf2cc202fe5f2c70bd9f3cc7ed29..2757933810589fe4b287eabf7823f4dd8c859995 100644
+--- a/src/lib/i18n/strings.json
++++ b/src/lib/i18n/strings.json
+@@ -3382,6 +3382,16 @@
+   "persona_load_retry": "Try again",
+   "persona_load_empty_body": "Your taste profile isn't ready yet.",
+   "persona_title": "Your taste",
++  "persona_tab_video": "Video",
++  "download_format": "File format",
++  "download_format_m4a": "Original quality",
++  "download_format_mp3": "192 kbps, plays anywhere",
++  "persona_tab_music": "Music",
++  "music_web_title": "Artist web",
++  "music_web_desc": "Bigger circles mean more plays. A line joins artists you listen to in the same sessions.",
++  "music_web_summary": "%1$d artists, %2$d connections",
++  "music_web_strongest": "Closest pair: %1$s and %2$s",
++  "music_web_node": "%1$s, %2$d plays",
+   "persona_subtitle": "Analyze and manage local recommendation signals, memory, and sync controls.",
+   "persona_refreshing": "Refreshing...",
+   "persona_sync": "Sync",
+diff --git a/src/lib/useMusicDownloadDialog.ts b/src/lib/useMusicDownloadDialog.ts
+index 759b9784675548a199d9e4a60818d839e49c89be..fc55faa0ec2f42135fd1b07a956fb7d2bc89134c 100644
+--- a/src/lib/useMusicDownloadDialog.ts
++++ b/src/lib/useMusicDownloadDialog.ts
+@@ -51,6 +51,7 @@ function editedTrack(track: SongItem, tags: EditableTags): SongItem {
+ export function useMusicDownloadDialog(track: SongItem | null) {
+   const values = useAppSettingsStore((state) => state.values);
+   const [quality, setQuality] = useState<MusicAudioQuality>(() => musicDownloadQuality(values));
++  const [format, setFormat] = useState<"m4a" | "mp3">("m4a");
+   const [highKbps, setHighKbps] = useState<number | null>(null);
+   const [tags, setTags] = useState<EditableTags>(() => initialTags(track));
+   const [lyrics, setLyrics] = useState<LyricsStatus>("looking");
+@@ -63,6 +64,7 @@ export function useMusicDownloadDialog(track: SongItem | null) {
+     setTags(initialTags(track));
+     setQuality(musicDownloadQuality(useAppSettingsStore.getState().values));
+     setHighKbps(null);
++    setFormat("m4a");
+     setFolder(null);
+     setError(null);
+     setLyrics("looking");
+@@ -102,6 +104,8 @@ export function useMusicDownloadDialog(track: SongItem | null) {
+     [track?.duration, highKbps],
+   );
+ 
++  const mp3Size = useMemo(() => audioSizeEstimate(track?.duration, 192), [track?.duration]);
++
+   const fileName = useMemo(() => {
+     const title = tags.title.trim() || track?.title || "";
+     const artist = tags.artist.split(",")[0]?.trim();
+@@ -114,13 +118,16 @@ export function useMusicDownloadDialog(track: SongItem | null) {
+     setError(null);
+     try {
+       const song = editedTrack(track, tags);
+-      const kbps = quality === "Low" ? DATA_SAVER_KBPS : highKbps ?? 128;
++      const mp3 = format === "mp3";
++      // MP3 is made from the full-quality stream: the small one loses its highs when decoded.
++      const chosen = mp3 ? "High" : quality;
++      const kbps = chosen === "Low" ? DATA_SAVER_KBPS : highKbps ?? 128;
+       const started = await startDownload(
+         musicDownloadRequest(
+           song,
+-          { ...values, [SETTINGS.DOWNLOAD_MUSIC_QUALITY]: quality },
+-          `AAC · ${kbps} kbps`,
+-          { title: song.title, destinationDirectory: folder ?? undefined },
++          { ...values, [SETTINGS.DOWNLOAD_MUSIC_QUALITY]: chosen },
++          mp3 ? "MP3 · 192 kbps" : `AAC · ${kbps} kbps`,
++          { title: song.title, destinationDirectory: folder ?? undefined, mp3 },
+         ),
+       );
+       saveLyricsWithDownload(song, started.id);
+@@ -138,11 +145,14 @@ export function useMusicDownloadDialog(track: SongItem | null) {
+     errorMessage: error ? getBackendErrorMessage(error) : null,
+     fileName,
+     folder,
++    format,
+     highKbps,
+     loading,
+     lyrics,
++    mp3Size,
+     quality,
+     setFolder,
++    setFormat,
+     setQuality,
+     setTags,
+     sizes,
+diff --git a/src/pages/FlowNeuroPersona.tsx b/src/pages/FlowNeuroPersona.tsx
+index 97a2904b5c2c91b8c91a0cdf44f5203ab54eccfa..be95d40141389e6909f2ada960651abd21ab5d8d 100644
+--- a/src/pages/FlowNeuroPersona.tsx
++++ b/src/pages/FlowNeuroPersona.tsx
+@@ -23,6 +23,8 @@ import { MusicTopArtists } from "../components/persona/MusicTopArtists";
+ import { MusicGenreAffinity } from "../components/persona/MusicGenreAffinity";
+ import { MusicListeningPatterns } from "../components/persona/MusicListeningPatterns";
+ import { MusicBlockedArtists } from "../components/persona/MusicBlockedArtists";
++import { MusicArtistWeb } from "../components/persona/MusicArtistWeb";
++import { TasteMusicData } from "../components/settings/taste/TasteMusicData";
+ import { useMusicEnabled } from "../lib/useMusicContent";
+ import { LearningActivity } from "../components/persona/LearningActivity";
+ import { ProfileData } from "../components/persona/ProfileData";
+@@ -49,7 +51,12 @@ function useViewedProfile() {
+   const choices = view && linked ? interestChoices(view, linked.local) : [];
+   const requested = params.get("profile");
+   const viewing = choices.find((profile) => profile.id === requested && profile.id !== view?.activeId) ?? null;
+-  const choose = (id: string) => setParams(id === view?.activeId ? {} : { profile: id });
++  const choose = (id: string) =>
++    setParams((current) => {
++      if (id === view?.activeId) current.delete("profile");
++      else current.set("profile", id);
++      return current;
++    });
+   return { choices, viewing, choose, activeId: view?.activeId ?? "" };
+ }
+ 
+@@ -58,6 +65,13 @@ export function FlowNeuroPersona() {
+   const readOnly = viewing !== null;
+   const { brain, persona, musicProfile, loading, refreshing, failed, refresh } = usePersonaData(viewing?.id ?? null);
+   const musicEnabled = useMusicEnabled();
++  const [params, setParams] = useSearchParams();
++  const tab = musicEnabled && params.get("tab") === "music" ? "music" : "video";
++  const chooseTab = (next: "video" | "music") =>
++    setParams((current) => {
++      current.set("tab", next);
++      return current;
++    }, { replace: true });
+ 
+   const handleUnblockTopic = async (topic: string) => {
+     try {
+@@ -190,6 +204,29 @@ export function FlowNeuroPersona() {
+           </button>
+         </div>
+ 
++        {musicEnabled && (
++          <div role="tablist" className="col-span-12 inline-flex w-fit rounded-full border border-[var(--color-outline-variant)] bg-[var(--color-surface-container-low)] p-1">
++            {(["video", "music"] as const).map((item) => (
++              <button
++                key={item}
++                type="button"
++                role="tab"
++                aria-selected={tab === item}
++                onClick={() => chooseTab(item)}
++                className={`rounded-full px-5 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
++                  tab === item
++                    ? "bg-[var(--color-surface-container-high)] text-[var(--color-primary)]"
++                    : "text-[var(--color-on-surface-variant)] hover:text-[var(--color-on-surface)]"
++                }`}
++              >
++                {getString(item === "video" ? "persona_tab_video" : "persona_tab_music")}
++              </button>
++            ))}
++          </div>
++        )}
++
++        {tab === "video" ? (
++          <>
+         {/* Top Overview Card */}
+         <div className="col-span-12">
+           <PersonaOverview brain={activeBrain} persona={persona} />
+@@ -229,34 +266,46 @@ export function FlowNeuroPersona() {
+           </div>
+         )}
+ 
+-        {/* Music taste profile — learned locally by the dedicated music engine */}
+-        {musicEnabled && musicProfile && (
++        {!readOnly && (
+           <>
+             <div className="col-span-12">
+-              <MusicTasteOverview profile={musicProfile} />
+-            </div>
+-            <div className="col-span-12 lg:col-span-7">
+-              <MusicTopArtists profile={musicProfile} />
+-            </div>
+-            <div className="col-span-12 lg:col-span-5">
+-              <MusicGenreAffinity profile={musicProfile} />
++              <LearningActivity />
+             </div>
+             <div className="col-span-12">
+-              <MusicListeningPatterns profile={musicProfile} />
++              <ProfileData brain={activeBrain} onImport={handleImportBrain} onReset={handleResetBrain} />
+             </div>
+           </>
+         )}
+-
+-        {/* The running profile's own lists and actions; another profile's view is read only. */}
+-        {!readOnly && (
++          </>
++        ) : (
+           <>
+-            <div className="col-span-12 gap-6 flex flex-col">
+-              <MusicBlockedArtists />
+-              <LearningActivity />
+-            </div>
+-            <div className="col-span-12">
+-              <ProfileData brain={activeBrain} onImport={handleImportBrain} onReset={handleResetBrain} />
+-            </div>
++            {musicProfile && (
++              <>
++                <div className="col-span-12">
++                  <MusicTasteOverview profile={musicProfile} />
++                </div>
++                <div className="col-span-12">
++                  <MusicArtistWeb profile={musicProfile} />
++                </div>
++                <div className="col-span-12 lg:col-span-7">
++                  <MusicTopArtists profile={musicProfile} />
++                </div>
++                <div className="col-span-12 lg:col-span-5">
++                  <MusicGenreAffinity profile={musicProfile} />
++                </div>
++                <div className="col-span-12">
++                  <MusicListeningPatterns profile={musicProfile} />
++                </div>
++              </>
++            )}
++            {!readOnly && (
++              <>
++                <div className="col-span-12">
++                  <MusicBlockedArtists />
++                </div>
++                <TasteMusicData />
++              </>
++            )}
+           </>
+         )}
+ 
+diff --git a/src/types/music.ts b/src/types/music.ts
+index cac3292fc9dea1b48243ce180eef392c9a3ce8f1..19157d8513e3c07a226fd642ae31f2cb5d806997 100644
+--- a/src/types/music.ts
++++ b/src/types/music.ts
+@@ -303,7 +303,15 @@ export interface MusicTimeOfDayBucket {
+   topGenres: MusicGenreWeight[];
+ }
+ 
++export interface MusicArtistLink {
++  source: string;
++  target: string;
++  weight: number;
++}
++
+ export interface MusicTasteProfile {
++  /** More artists than `topArtists`, with the pairs heard in the same sessions. */
++  artistWeb?: { artists: MusicTopArtist[]; links: MusicArtistLink[] };
+   topArtists: MusicTopArtist[];
+   topGenres: MusicGenreWeight[];
+   discoveryAppetite: number;
