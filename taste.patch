@@ -1,5 +1,5 @@
 diff --git a/src-tauri/Cargo.lock b/src-tauri/Cargo.lock
-index 23edab9db33bf169f0e73271dc148ff4ec290a00..96c7a43be9510e60a9d0618ece07f55a67add812 100644
+index 23edab9..96c7a43 100644
 --- a/src-tauri/Cargo.lock
 +++ b/src-tauri/Cargo.lock
 @@ -1677,6 +1677,7 @@ dependencies = [
@@ -139,7 +139,7 @@ index 23edab9db33bf169f0e73271dc148ff4ec290a00..96c7a43be9510e60a9d0618ece07f55a
  name = "syn"
  version = "1.0.109"
 diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
-index 67feb60e57817ba59c1fff83497cf7f6e98f3a19..ad598b24e0707845a8a2f1ef66a398ca942b702d 100644
+index 67feb60..ad598b2 100644
 --- a/src-tauri/Cargo.toml
 +++ b/src-tauri/Cargo.toml
 @@ -108,6 +108,8 @@ mp4-atom = { version = "0.17", default-features = false }
@@ -152,7 +152,7 @@ index 67feb60e57817ba59c1fff83497cf7f6e98f3a19..ad598b24e0707845a8a2f1ef66a398ca
  # Native Windows toast notifications: build the toast XML directly so we can attach
  # the app logo + a video thumbnail (hero image) and register a proper AppUserModelID,
 diff --git a/src-tauri/src/commands/downloads.rs b/src-tauri/src/commands/downloads.rs
-index 12d5c2432356830a70bc69624205432883626edd..df7a3b6f8c97c661356f4a705e4ccb01858a80f2 100644
+index 12d5c24..df7a3b6 100644
 --- a/src-tauri/src/commands/downloads.rs
 +++ b/src-tauri/src/commands/downloads.rs
 @@ -27,6 +27,7 @@ use crate::streaming::proxy::StreamingManager;
@@ -182,7 +182,7 @@ index 12d5c2432356830a70bc69624205432883626edd..df7a3b6f8c97c661356f4a705e4ccb01
          _ => "m4a",
      }
 diff --git a/src-tauri/src/commands/downloads/job.rs b/src-tauri/src/commands/downloads/job.rs
-index 58e422578edbe52ea4596af691679a7b4ee18a7c..ba9c01b9bfe57fc71833f4bb33e9f2e35f1fd6a3 100644
+index 58e4225..ba9c01b 100644
 --- a/src-tauri/src/commands/downloads/job.rs
 +++ b/src-tauri/src/commands/downloads/job.rs
 @@ -183,11 +183,18 @@ async fn run_single(
@@ -244,7 +244,7 @@ index 58e422578edbe52ea4596af691679a7b4ee18a7c..ba9c01b9bfe57fc71833f4bb33e9f2e3
      source: &SourceSlot,
 diff --git a/src-tauri/src/commands/downloads/mp3.rs b/src-tauri/src/commands/downloads/mp3.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a6baef20b0a287069fdd9ae56601c361863dd364
+index 0000000..a6baef2
 --- /dev/null
 +++ b/src-tauri/src/commands/downloads/mp3.rs
 @@ -0,0 +1,175 @@
@@ -424,7 +424,7 @@ index 0000000000000000000000000000000000000000..a6baef20b0a287069fdd9ae56601c361
 +    }
 +}
 diff --git a/src-tauri/src/music_brain/profile.rs b/src-tauri/src/music_brain/profile.rs
-index 24114bc1979d8e62b3fb424b85ced6a5469a90a9..71f31f9ae9c6db9a653a6be0fbecc431a7f06efd 100644
+index 24114bc..94d96a3 100644
 --- a/src-tauri/src/music_brain/profile.rs
 +++ b/src-tauri/src/music_brain/profile.rs
 @@ -17,12 +17,14 @@ use serde::Serialize;
@@ -443,10 +443,40 @@ index 24114bc1979d8e62b3fb424b85ced6a5469a90a9..71f31f9ae9c6db9a653a6be0fbecc431
  const BUCKET_TOP_GENRES: usize = 4;
  /// Probe depth for the On Repeat count (matches what the shelf would show).
  const ON_REPEAT_PROBE: usize = 50;
-@@ -67,9 +69,24 @@ pub struct TimeOfDayBucket {
+@@ -67,9 +69,55 @@ pub struct TimeOfDayBucket {
      pub top_genres: Vec<GenreWeight>,
  }
  
++/// One played song with the times (ms) it was played.
++#[derive(Debug, Clone, Serialize)]
++#[serde(rename_all = "camelCase")]
++pub struct TrackHistory {
++    pub id: String,
++    pub title: String,
++    pub artist: String,
++    pub artist_key: String,
++    pub thumbnail: String,
++    pub played_at: Vec<u64>,
++}
++
++fn track_history(brain: &MusicBrain) -> Vec<TrackHistory> {
++    brain
++        .track_plays
++        .iter()
++        .filter_map(|(id, at)| {
++            let meta = brain.track_meta.get(id)?;
++            Some(TrackHistory {
++                id: id.clone(),
++                title: meta.title.clone(),
++                artist: meta.artist.clone(),
++                artist_key: meta.artist_key.clone(),
++                thumbnail: meta.thumbnail.clone(),
++                played_at: at.clone(),
++            })
++        })
++        .collect()
++}
++
 +/// Two artists heard in the same sessions.
 +#[derive(Debug, Clone, Serialize)]
 +pub struct ArtistLink {
@@ -464,11 +494,12 @@ index 24114bc1979d8e62b3fb424b85ced6a5469a90a9..71f31f9ae9c6db9a653a6be0fbecc431
  #[derive(Debug, Clone, Serialize)]
  #[serde(rename_all = "camelCase")]
  pub struct MusicTasteProfile {
++    pub track_history: Vec<TrackHistory>,
 +    pub artist_web: ArtistWeb,
      pub top_artists: Vec<TopArtist>,
      pub top_genres: Vec<GenreWeight>,
      pub discovery_appetite: f64,
-@@ -184,6 +201,24 @@ pub fn artist_insights(
+@@ -184,6 +232,24 @@ pub fn artist_insights(
      })
  }
  
@@ -493,7 +524,7 @@ index 24114bc1979d8e62b3fb424b85ced6a5469a90a9..71f31f9ae9c6db9a653a6be0fbecc431
  pub fn taste_profile(brain: &MusicBrain, now_ms: u64) -> MusicTasteProfile {
      // artist_key -> display name (first non-empty wins).
      let mut names: HashMap<&str, &str> = HashMap::new();
-@@ -205,9 +240,9 @@ pub fn taste_profile(brain: &MusicBrain, now_ms: u64) -> MusicTasteProfile {
+@@ -205,9 +271,9 @@ pub fn taste_profile(brain: &MusicBrain, now_ms: u64) -> MusicTasteProfile {
          .collect();
      let distinct_artists = ranked.len();
      ranked.sort_by(|a, b| desc(a.1, b.1));
@@ -505,7 +536,7 @@ index 24114bc1979d8e62b3fb424b85ced6a5469a90a9..71f31f9ae9c6db9a653a6be0fbecc431
          .map(|(key, score, plays, liked)| TopArtist {
              key: key.clone(),
              name: names
-@@ -229,6 +264,13 @@ pub fn taste_profile(brain: &MusicBrain, now_ms: u64) -> MusicTasteProfile {
+@@ -229,6 +295,13 @@ pub fn taste_profile(brain: &MusicBrain, now_ms: u64) -> MusicTasteProfile {
          })
          .collect();
  
@@ -519,15 +550,16 @@ index 24114bc1979d8e62b3fb424b85ced6a5469a90a9..71f31f9ae9c6db9a653a6be0fbecc431
      // Listening rhythm: count real play timestamps into time-of-day buckets so the view is
      // populated even without genre tags. Genre histograms (when present) label each bucket.
      let mut bucket_plays: HashMap<TimeBucket, u32> = HashMap::new();
-@@ -253,6 +295,7 @@ pub fn taste_profile(brain: &MusicBrain, now_ms: u64) -> MusicTasteProfile {
+@@ -253,6 +326,8 @@ pub fn taste_profile(brain: &MusicBrain, now_ms: u64) -> MusicTasteProfile {
          .collect();
  
      MusicTasteProfile {
++        track_history: track_history(brain),
 +        artist_web,
          top_artists,
          top_genres: top_genres(&brain.genre_affinity, TOP_GENRES),
          discovery_appetite: brain.discovery_appetite,
-@@ -286,6 +329,21 @@ mod tests {
+@@ -286,6 +361,21 @@ mod tests {
          apply_music_signal(brain, &sig, &newly_crossed(0.0, 1.0), now, None);
      }
  
@@ -550,7 +582,7 @@ index 24114bc1979d8e62b3fb424b85ced6a5469a90a9..71f31f9ae9c6db9a653a6be0fbecc431
      fn cold_start_brain_yields_an_empty_but_well_formed_profile() {
          let p = taste_profile(&MusicBrain::default(), 10_000);
 diff --git a/src/components/downloads/dialog/MusicDownloadDialog.tsx b/src/components/downloads/dialog/MusicDownloadDialog.tsx
-index b89683003c5f337e76fb995f8161cd16851d76e6..8d63f450dbe84689d573e2a9f8b8337a74b51f66 100644
+index b896830..8d63f45 100644
 --- a/src/components/downloads/dialog/MusicDownloadDialog.tsx
 +++ b/src/components/downloads/dialog/MusicDownloadDialog.tsx
 @@ -136,20 +136,36 @@ export function MusicDownloadDialog({ track, onClose }: { track: SongItem; onClo
@@ -616,16 +648,19 @@ index b89683003c5f337e76fb995f8161cd16851d76e6..8d63f450dbe84689d573e2a9f8b8337a
          onCancel={onClose}
 diff --git a/src/components/persona/MusicArtistWeb.tsx b/src/components/persona/MusicArtistWeb.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..50e5fa7c19638b68e30f13dd80b4ae02e68ed4dc
+index 0000000..c97acbf
 --- /dev/null
 +++ b/src/components/persona/MusicArtistWeb.tsx
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,172 @@
 +import { useMemo, useState, type KeyboardEvent } from "react";
 +import { useNavigate } from "react-router-dom";
 +
 +import { WEB_HEIGHT, WEB_WIDTH, layoutArtistWeb } from "../../lib/artistWebLayout";
 +import { getString } from "../../lib/i18n/index";
++import { MusicHabits, MusicTopTracks } from "./MusicStats";
 +import type { MusicTasteProfile } from "../../types/music";
++
++const COLORS = ["#e5484d", "#c9a227", "#46a758", "#3e93d8", "#d6649a", "#8e7cc3"];
 +
 +interface MusicArtistWebProps {
 +  profile: MusicTasteProfile;
@@ -644,8 +679,49 @@ index 0000000000000000000000000000000000000000..50e5fa7c19638b68e30f13dd80b4ae02
 +      .flatMap((link) => [link.source, link.target]),
 +  );
 +  const strongest = links[0];
++  // A constellation: artists reached from the most played one through links.
++  const groups: { lead: string; keys: string[] }[] = [];
++  const groupOf = new Map<string, number>();
++  for (const { artist } of [...nodes].sort((a, b) => b.artist.plays - a.artist.plays)) {
++    if (groupOf.has(artist.key)) continue;
++    const keys = [artist.key];
++    groupOf.set(artist.key, groups.length);
++    for (let i = 0; i < keys.length && keys.length < 6; i++) {
++      for (const link of links) {
++        const other = link.source === keys[i] ? link.target : link.target === keys[i] ? link.source : null;
++        if (other && byKey.has(other) && !groupOf.has(other) && keys.length < 6) {
++          groupOf.set(other, groups.length);
++          keys.push(other);
++        }
++      }
++    }
++    groups.push({ lead: artist.name, keys });
++  }
++  const colorOf = (key: string) => COLORS[(groupOf.get(key) ?? 0) % COLORS.length]!;
++  const pictures = new Map((profile.trackHistory ?? []).map((t) => [t.artistKey, t.thumbnail]));
++  const top = [...nodes].sort((a, b) => b.artist.plays - a.artist.plays).slice(0, 10);
 +
 +  return (
++    <div className="flex w-full flex-col gap-6">
++      <section className="rounded-2xl border border-[var(--color-outline-variant)] bg-[var(--color-surface-container-low)] p-6">
++        <h3 className="text-lg font-semibold text-[var(--color-on-surface)]">Top artists</h3>
++        <div className="mt-4 flex flex-wrap items-center gap-2">
++          {top.map(({ artist }) => {
++            const size = 68 + 52 * Math.sqrt(artist.plays / (top[0]?.artist.plays || 1));
++            return (
++              <div
++                key={artist.key}
++                title={artist.name}
++                className="flex flex-col items-center justify-center rounded-full p-2 text-center text-xs text-white"
++                style={{ width: size, height: size, background: `color-mix(in srgb, ${colorOf(artist.key)} 65%, black)` }}
++              >
++                <span className="w-full truncate">{artist.name}</span>
++                <span>{artist.plays}</span>
++              </div>
++            );
++          })}
++        </div>
++      </section>
 +    <section className="flex w-full flex-col rounded-2xl border border-[var(--color-outline-variant)] bg-[var(--color-surface-container-low)] p-6">
 +      <h3 className="text-lg font-semibold text-[var(--color-on-surface)]">{getString("music_web_title")}</h3>
 +      <p className="text-sm text-[var(--color-on-surface-variant)]">{getString("music_web_desc")}</p>
@@ -654,7 +730,8 @@ index 0000000000000000000000000000000000000000..50e5fa7c19638b68e30f13dd80b4ae02
 +        <p className="mt-6 text-sm text-[var(--color-on-surface-variant)]">{getString("music_no_artists_yet")}</p>
 +      ) : (
 +        <>
-+          <svg viewBox={`0 0 ${WEB_WIDTH} ${WEB_HEIGHT}`} className="mt-4 h-auto w-full select-none">
++          <div className="mt-4 flex flex-col gap-4 lg:flex-row">
++          <svg viewBox={`0 0 ${WEB_WIDTH} ${WEB_HEIGHT}`} className="h-auto w-full min-w-0 flex-1 select-none">
 +            {links.map((link) => {
 +              const a = byKey.get(link.source);
 +              const b = byKey.get(link.target);
@@ -694,14 +771,18 @@ index 0000000000000000000000000000000000000000..50e5fa7c19638b68e30f13dd80b4ae02
 +                  className={open ? "cursor-pointer" : undefined}
 +                >
 +                  <title>{getString("music_web_node", artist.name, artist.plays)}</title>
-+                  <circle
-+                    cx={x}
-+                    cy={y}
-+                    r={radius}
-+                    fill="var(--color-primary)"
-+                    fillOpacity={artist.liked ? 0.9 : 0.5}
-+                    stroke="var(--color-primary)"
-+                  />
++                  <circle cx={x} cy={y} r={radius + 3} fill={colorOf(artist.key)} />
++                  {pictures.get(artist.key) && (
++                    <image
++                      href={pictures.get(artist.key)}
++                      x={x - radius}
++                      y={y - radius}
++                      width={radius * 2}
++                      height={radius * 2}
++                      preserveAspectRatio="xMidYMid slice"
++                      style={{ clipPath: "circle(50%)" }}
++                    />
++                  )}
 +                  <text x={x} y={y + radius + 14} textAnchor="middle" fontSize={13} fill="var(--color-on-surface)">
 +                    {artist.name.length > 20 ? `${artist.name.slice(0, 19)}…` : artist.name}
 +                  </text>
@@ -709,6 +790,23 @@ index 0000000000000000000000000000000000000000..50e5fa7c19638b68e30f13dd80b4ae02
 +              );
 +            })}
 +          </svg>
++          <ul className="shrink-0 space-y-3 lg:w-56">
++            {groups.slice(0, 8).map((group) => (
++              <li key={group.keys[0]} className="flex gap-2 text-sm text-[var(--color-on-surface)]">
++                <span className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: colorOf(group.keys[0]!) }} />
++                <div>
++                  Around {group.lead}
++                  <div className="text-xs text-[var(--color-on-surface-variant)]">
++                    {group.keys.slice(1).map((key) => byKey.get(key)?.artist.name).join(", ")}
++                  </div>
++                  <div className="text-xs text-[var(--color-on-surface-variant)]">
++                    {group.keys.length === 1 ? "1 artist" : `${group.keys.length} artists`}
++                  </div>
++                </div>
++              </li>
++            ))}
++          </ul>
++          </div>
 +          <p className="mt-2 text-xs text-[var(--color-on-surface-variant)]">
 +            {getString("music_web_summary", nodes.length, links.length)}
 +            {strongest &&
@@ -721,10 +819,97 @@ index 0000000000000000000000000000000000000000..50e5fa7c19638b68e30f13dd80b4ae02
 +        </>
 +      )}
 +    </section>
++      <MusicTopTracks profile={profile} />
++      <MusicHabits profile={profile} />
++    </div>
++  );
++}
+diff --git a/src/components/persona/MusicStats.tsx b/src/components/persona/MusicStats.tsx
+new file mode 100644
+index 0000000..f77d8e5
+--- /dev/null
++++ b/src/components/persona/MusicStats.tsx
+@@ -0,0 +1,78 @@
++import type { MusicTasteProfile } from "../../types/music";
++
++const CARD = "rounded-2xl border border-[var(--color-outline-variant)] bg-[var(--color-surface-container-low)] p-6";
++const TITLE = "text-lg font-semibold text-[var(--color-on-surface)]";
++const MUTED = "text-xs text-[var(--color-on-surface-variant)]";
++
++export function MusicTopTracks({ profile }: { profile: MusicTasteProfile }) {
++  const tracks = [...(profile.trackHistory ?? [])]
++    .sort((a, b) => b.playedAt.length - a.playedAt.length || a.title.localeCompare(b.title))
++    .slice(0, 10);
++  if (tracks.length === 0) return null;
++  return (
++    <section className={CARD}>
++      <h3 className={TITLE}>Top tracks</h3>
++      <ol className="mt-4 space-y-2">
++        {tracks.map((track) => (
++          <li key={track.id} className="flex items-center gap-3">
++            <img src={track.thumbnail} alt="" className="h-12 w-12 rounded-lg object-cover" />
++            <div className="min-w-0 flex-1">
++              <div className="truncate text-sm text-[var(--color-on-surface)]">{track.title}</div>
++              <div className={`truncate ${MUTED}`}>{track.artist}</div>
++            </div>
++            <span className={MUTED}>{track.playedAt.length === 1 ? "1 play" : `${track.playedAt.length} plays`}</span>
++          </li>
++        ))}
++      </ol>
++    </section>
++  );
++}
++
++function Bars({ title, values, labels }: { title: string; values: number[]; labels: string[] }) {
++  const max = Math.max(1, ...values);
++  return (
++    <div className="min-w-0">
++      <div className="text-sm text-[var(--color-on-surface)]">{title}</div>
++      <div className="mt-3 flex h-40 items-end gap-1 border-b border-[var(--color-outline-variant)]">
++        {values.map((value, i) => (
++          <div
++            key={i}
++            title={`${labels[i] || `${i}:00`}: ${value} plays`}
++            className="flex-1 rounded-t bg-[var(--color-primary)]"
++            style={{ height: `${(value / max) * 100}%` }}
++          />
++        ))}
++      </div>
++      <div className={`mt-1 flex gap-1 ${MUTED}`}>
++        {values.map((_, i) => (
++          <span key={i} className="w-0 flex-1 whitespace-nowrap">
++            {values.length > 7 && i % 6 !== 0 ? "" : labels[i]}
++          </span>
++        ))}
++      </div>
++    </div>
++  );
++}
++
++export function MusicHabits({ profile }: { profile: MusicTasteProfile }) {
++  const hours = Array<number>(24).fill(0);
++  const days = Array<number>(7).fill(0);
++  for (const track of profile.trackHistory ?? []) {
++    for (const at of track.playedAt) {
++      const date = new Date(at);
++      hours[date.getHours()]! += 1;
++      days[(date.getDay() + 6) % 7]! += 1;
++    }
++  }
++  if (days.every((count) => count === 0)) return null;
++  const hourLabels = hours.map((_, i) => (i % 6 === 0 ? `${i % 12 || 12} ${i < 12 ? "am" : "pm"}` : `${i}:00`));
++  return (
++    <section className={CARD}>
++      <h3 className={TITLE}>Habits</h3>
++      <div className="mt-4 grid gap-8 md:grid-cols-2">
++        <Bars title="By hour of the day" values={hours} labels={hourLabels} />
++        <Bars title="By day of the week" values={days} labels={["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]} />
++      </div>
++    </section>
 +  );
 +}
 diff --git a/src/lib/about/thirdPartyNotices.json b/src/lib/about/thirdPartyNotices.json
-index 28e8a86baa24377b243d8cd0f814991e8e871ebc..a00b16c87de42f64677fa65b853df76d7177a341 100644
+index 28e8a86..a00b16c 100644
 --- a/src/lib/about/thirdPartyNotices.json
 +++ b/src/lib/about/thirdPartyNotices.json
 @@ -6,22 +6,22 @@
@@ -1069,7 +1254,7 @@ index 28e8a86baa24377b243d8cd0f814991e8e871ebc..a00b16c87de42f64677fa65b853df76d
    ["zvariant_derive","5.15.1","MIT"],
    ["zvariant_utils","4.2.0","MIT"]
 diff --git a/src/lib/api/downloads.ts b/src/lib/api/downloads.ts
-index 5031bf61b67c5178545e45d792f26cf94108a807..a8c679aa78c2f7ef5f92da3037dc2ef24f0a82fe 100644
+index 5031bf6..a8c679a 100644
 --- a/src/lib/api/downloads.ts
 +++ b/src/lib/api/downloads.ts
 @@ -74,6 +74,8 @@ export interface SubtitleChoice {
@@ -1083,7 +1268,7 @@ index 5031bf61b67c5178545e45d792f26cf94108a807..a8c679aa78c2f7ef5f92da3037dc2ef2
  export interface DownloadStarted {
 diff --git a/src/lib/artistWebLayout.test.ts b/src/lib/artistWebLayout.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..fdce5feccc37ef1053fcd5f80e5fdadb3efc2192
+index 0000000..fdce5fe
 --- /dev/null
 +++ b/src/lib/artistWebLayout.test.ts
 @@ -0,0 +1,29 @@
@@ -1118,7 +1303,7 @@ index 0000000000000000000000000000000000000000..fdce5feccc37ef1053fcd5f80e5fdadb
 +});
 diff --git a/src/lib/artistWebLayout.ts b/src/lib/artistWebLayout.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..47ddb143999cb435644b84ad443a82f793869d1a
+index 0000000..47ddb14
 --- /dev/null
 +++ b/src/lib/artistWebLayout.ts
 @@ -0,0 +1,99 @@
@@ -1222,7 +1407,7 @@ index 0000000000000000000000000000000000000000..47ddb143999cb435644b84ad443a82f7
 +  }
 +}
 diff --git a/src/lib/downloadActions.ts b/src/lib/downloadActions.ts
-index 8ec26f1f0aa2ecace31399670222963bfbb2f6d2..767c121c68789b8da8f4e15d7f8be7766282c40f 100644
+index 8ec26f1..767c121 100644
 --- a/src/lib/downloadActions.ts
 +++ b/src/lib/downloadActions.ts
 @@ -38,6 +38,7 @@ export function defaultSubtitle(values: SettingsValues): SubtitleChoice | undefi
@@ -1243,7 +1428,7 @@ index 8ec26f1f0aa2ecace31399670222963bfbb2f6d2..767c121c68789b8da8f4e15d7f8be776
      mediaKind: "music",
      qualityLabel,
 diff --git a/src/lib/i18n/strings.json b/src/lib/i18n/strings.json
-index 75336189b912cf2cc202fe5f2c70bd9f3cc7ed29..2757933810589fe4b287eabf7823f4dd8c859995 100644
+index 7533618..2757933 100644
 --- a/src/lib/i18n/strings.json
 +++ b/src/lib/i18n/strings.json
 @@ -3382,6 +3382,16 @@
@@ -1264,7 +1449,7 @@ index 75336189b912cf2cc202fe5f2c70bd9f3cc7ed29..2757933810589fe4b287eabf7823f4dd
    "persona_refreshing": "Refreshing...",
    "persona_sync": "Sync",
 diff --git a/src/lib/useMusicDownloadDialog.ts b/src/lib/useMusicDownloadDialog.ts
-index 759b9784675548a199d9e4a60818d839e49c89be..fc55faa0ec2f42135fd1b07a956fb7d2bc89134c 100644
+index 626f7e5..147978a 100644
 --- a/src/lib/useMusicDownloadDialog.ts
 +++ b/src/lib/useMusicDownloadDialog.ts
 @@ -51,6 +51,7 @@ function editedTrack(track: SongItem, tags: EditableTags): SongItem {
@@ -1329,7 +1514,7 @@ index 759b9784675548a199d9e4a60818d839e49c89be..fc55faa0ec2f42135fd1b07a956fb7d2
      setTags,
      sizes,
 diff --git a/src/pages/FlowNeuroPersona.tsx b/src/pages/FlowNeuroPersona.tsx
-index 97a2904b5c2c91b8c91a0cdf44f5203ab54eccfa..be95d40141389e6909f2ada960651abd21ab5d8d 100644
+index 97a2904..be95d40 100644
 --- a/src/pages/FlowNeuroPersona.tsx
 +++ b/src/pages/FlowNeuroPersona.tsx
 @@ -23,6 +23,8 @@ import { MusicTopArtists } from "../components/persona/MusicTopArtists";
@@ -1467,10 +1652,10 @@ index 97a2904b5c2c91b8c91a0cdf44f5203ab54eccfa..be95d40141389e6909f2ada960651abd
          )}
  
 diff --git a/src/types/music.ts b/src/types/music.ts
-index cac3292fc9dea1b48243ce180eef392c9a3ce8f1..19157d8513e3c07a226fd642ae31f2cb5d806997 100644
+index cac3292..8598e34 100644
 --- a/src/types/music.ts
 +++ b/src/types/music.ts
-@@ -303,7 +303,15 @@ export interface MusicTimeOfDayBucket {
+@@ -303,7 +303,16 @@ export interface MusicTimeOfDayBucket {
    topGenres: MusicGenreWeight[];
  }
  
@@ -1481,6 +1666,7 @@ index cac3292fc9dea1b48243ce180eef392c9a3ce8f1..19157d8513e3c07a226fd642ae31f2cb
 +}
 +
  export interface MusicTasteProfile {
++  trackHistory?: { id: string; title: string; artist: string; artistKey: string; thumbnail: string; playedAt: number[] }[];
 +  /** More artists than `topArtists`, with the pairs heard in the same sessions. */
 +  artistWeb?: { artists: MusicTopArtist[]; links: MusicArtistLink[] };
    topArtists: MusicTopArtist[];
