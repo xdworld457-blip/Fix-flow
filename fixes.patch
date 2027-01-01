@@ -1,0 +1,79 @@
+diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
+index f39e926..00ef942 100644
+--- a/src-tauri/tauri.conf.json
++++ b/src-tauri/tauri.conf.json
+@@ -21,6 +21,7 @@
+         "minHeight": 360,
+         "maximized": true,
+         "decorations": false,
++        "backgroundColor": "#0f0f0f",
+         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required",
+         "generalAutofillEnabled": false
+       }
+diff --git a/src/App.css b/src/App.css
+index 7c1b03c..a507092 100644
+--- a/src/App.css
++++ b/src/App.css
+@@ -1073,7 +1073,14 @@
+   background-color: color-mix(in srgb, var(--color-on-surface) 6%, transparent);
+   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-on-surface) 12%, transparent);
+ }
+-[role="menu"], [role="dialog"] { backdrop-filter: blur(22px) saturate(1.5); }
++[role="menu"], [role="dialog"]:not([data-full-player]) {
++  background-color: color-mix(in srgb, var(--color-surface-container) 62%, transparent) !important;
++  backdrop-filter: blur(28px) saturate(1.7);
++}
++
++/* Full player: the window buttons appear only when the pointer is at the top. */
++body:has([data-full-player]) [data-titlebar] { opacity: 0; transition: opacity 160ms; }
++body:has([data-full-player]) [data-titlebar]:is(:hover, :focus-within) { opacity: 1; }
+ 
+ /* --- Smoother feel --- */
+ @media (prefers-reduced-motion: no-preference) {
+diff --git a/src/components/layout/TitleBar.tsx b/src/components/layout/TitleBar.tsx
+index c19003c..bcfae35 100644
+--- a/src/components/layout/TitleBar.tsx
++++ b/src/components/layout/TitleBar.tsx
+@@ -22,7 +22,7 @@ export function TitleBar() {
+ 
+   return (
+     <>
+-      <div className="relative z-[100] flex h-[var(--app-titlebar-height)] shrink-0 select-none items-center border-b border-outline-variant/60 bg-background">
++      <div data-titlebar className="relative z-[100] flex h-[var(--app-titlebar-height)] shrink-0 select-none items-center border-b border-outline-variant/60 bg-background">
+         <div data-tauri-drag-region className="absolute inset-0" />
+ 
+         <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-40">
+diff --git a/src/components/music/sheet/FullLayer.tsx b/src/components/music/sheet/FullLayer.tsx
+index 644f361..d4c662d 100644
+--- a/src/components/music/sheet/FullLayer.tsx
++++ b/src/components/music/sheet/FullLayer.tsx
+@@ -181,6 +181,7 @@ export function FullLayer({ offsetX, offsetY }: { offsetX: MotionValue<number>;
+       aria-modal="true"
+       aria-label={currentTrack.title}
+       aria-hidden={!open}
++      data-full-player={open || undefined}
+       // While the dock is dragged or the player sinks, the pointer belongs to the dock.
+       className={`absolute top-0 flex h-[calc(100vh-var(--app-titlebar-height))] w-screen flex-col overflow-hidden bg-[var(--player-ground)] outline-none ${open ? "" : "pointer-events-none"}`}
+       // Screen coordinates, the same in either direction: the card it sits in is placed by them too.
+diff --git a/src/components/persona/MusicArtistWeb.tsx b/src/components/persona/MusicArtistWeb.tsx
+index 4cd51ab..0b97e30 100644
+--- a/src/components/persona/MusicArtistWeb.tsx
++++ b/src/components/persona/MusicArtistWeb.tsx
+@@ -16,7 +16,16 @@ interface MusicArtistWebProps {
+ export function MusicArtistWeb({ profile }: MusicArtistWebProps) {
+   const navigate = useNavigate();
+   const [active, setActive] = useState<string | null>(null);
+-  const { artists, links, pictures } = useMemo(() => buildConstellation(profile), [profile]);
++  const { artists, links, pictures } = useMemo(() => {
++    // A name still loading arrives as the channel ID; leave that artist out until it resolves.
++    const named = (a: { name: string }) => !/^UC[\w-]{22}$/.test(a.name);
++    const web = profile.artistWeb;
++    return buildConstellation({
++      ...profile,
++      topArtists: profile.topArtists.filter(named),
++      artistWeb: web && { ...web, artists: web.artists.filter(named) },
++    });
++  }, [profile]);
+   const nodes = useMemo(() => layoutArtistWeb(artists, links), [artists, links]);
+   const byKey = new Map(nodes.map((node) => [node.artist.key, node]));
+   const maxWeight = Math.max(1, ...links.map((link) => link.weight));
