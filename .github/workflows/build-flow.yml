@@ -1,0 +1,35 @@
+name: Build Flow beta4 with decode fix
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Flow-Tube/Flow-Desktop
+          fetch-depth: 0
+      - name: Apply the two decode fixes to beta4
+        shell: bash
+        run: |
+          set -euo pipefail
+          git checkout v0.1.0-beta4
+          for c in 869cf748 267c2466; do
+            git diff --binary --full-index "$c^" "$c" -- . ':!changelog' | git apply --3way --index
+          done
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm tauri build --config src-tauri/tauri.local.conf.json --bundles nsis
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flow-windows-installer
+          path: src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
