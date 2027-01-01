@@ -1,0 +1,127 @@
+diff --git a/src-tauri/src/api/innertube/music/watch.rs b/src-tauri/src/api/innertube/music/watch.rs
+index d8cab78..1dffb9b 100644
+--- a/src-tauri/src/api/innertube/music/watch.rs
++++ b/src-tauri/src/api/innertube/music/watch.rs
+@@ -374,12 +374,23 @@ fn collect_panel_items(panel: &Value) -> Vec<SongItem> {
+         .as_array()
+         .map(|arr| {
+             arr.iter()
+-                .filter_map(|c| parse_panel_video(&c["playlistPanelVideoRenderer"]))
++                .filter_map(|c| parse_panel_video(panel_video(c)))
+                 .collect()
+         })
+         .unwrap_or_default()
+ }
+ 
++/// YouTube Music wraps a song that also has a video version, so look inside the wrapper too.
++fn panel_video(row: &Value) -> &Value {
++    let wrapped =
++        &row["playlistPanelVideoWrapperRenderer"]["primaryRenderer"]["playlistPanelVideoRenderer"];
++    if wrapped.is_object() {
++        wrapped
++    } else {
++        &row["playlistPanelVideoRenderer"]
++    }
++}
++
+ fn parse_panel_video(r: &Value) -> Option<SongItem> {
+     let video_id = r["videoId"].as_str()?.to_string();
+     let title = runs_text(&r["title"])?;
+diff --git a/src/lib/musicRadioSession.ts b/src/lib/musicRadioSession.ts
+index 9021883..c07970b 100644
+--- a/src/lib/musicRadioSession.ts
++++ b/src/lib/musicRadioSession.ts
+@@ -8,12 +8,11 @@ const videoIdOf = (track: SongItem): string => track.videoId ?? track.id;
+ 
+ const stationIdFor = (videoId: string): string => `RDAMVM${videoId}`;
+ 
+-const isPlayableAudio = (s: SongItem): boolean => {
+-  const vt = s.musicVideoType;
+-  const isVideoSong = !!vt && vt !== "MUSIC_VIDEO_TYPE_ATV";
++// Video versions count too: YouTube Music's mix for many songs is mostly videos.
++const isPlayable = (s: SongItem): boolean => {
+   const dur = s.duration ?? 0;
+   const okDuration = dur === 0 || (dur >= 30 && dur <= 1200);
+-  return !isVideoSong && okDuration && !!(s.videoId ?? s.id);
++  return okDuration && !!(s.videoId ?? s.id);
+ };
+ 
+ export interface RadioRefillContext {
+@@ -24,6 +23,8 @@ export interface RadioRefillContext {
+   /** The station's own tracks still waiting in the queue, for the per-artist cap. */
+   stationTracks: SongItem[];
+   isHidden: (track: SongItem) => boolean;
++  /** Start radio: keep YouTube Music's own order, with no per-artist limit. */
++  asYouTube?: boolean;
+ }
+ 
+ /** Where the next page of a station comes from. */
+@@ -103,7 +104,7 @@ class RadioSession {
+ 
+     const candidates = page.items.filter((track) => {
+       const id = videoIdOf(track);
+-      return isPlayableAudio(track) && !ctx.queueIds.has(id) && !this.seen.has(id) && !ctx.isHidden(track);
++      return isPlayable(track) && !ctx.queueIds.has(id) && !this.seen.has(id) && !ctx.isHidden(track);
+     });
+     if (candidates.length === 0) return false;
+     // Ranked once, here: the pool is consumed from its head, so a later top-up
+@@ -111,6 +112,17 @@ class RadioSession {
+     const ranked = await rankMusicCandidates(candidates, "radio").catch(() => candidates);
+     if (generation !== this.generation) return false;
+     const before = this.pool;
++    if (ctx.asYouTube) {
++      // Ranking still removes blocked artists; its new order is not used.
++      const allowed = new Set(ranked.map(videoIdOf));
++      const fresh = new Map(
++        candidates.filter((t) => allowed.has(videoIdOf(t))).map((t) => [videoIdOf(t), t]),
++      );
++      for (const track of before) fresh.delete(videoIdOf(track));
++      if (fresh.size === 0) return false;
++      this.pool = [...before, ...fresh.values()];
++      return true;
++    }
+     this.pool = growPool(before, ranked, new Set([...ctx.queueIds, ...this.seen]), ctx.stationTracks);
+     return this.pool !== before;
+   }
+diff --git a/src/store/useMusicPlayerStore.ts b/src/store/useMusicPlayerStore.ts
+index aca0031..dda850b 100644
+--- a/src/store/useMusicPlayerStore.ts
++++ b/src/store/useMusicPlayerStore.ts
+@@ -159,6 +159,8 @@ const MUSIC_AUDIO_QUALITY_VALUES = new Set(["Auto", "High", "Medium", "Low"]);
+ const RADIO_LOW_WATER = 3;
+ const RADIO_BATCH = 10;
+ const RADIO_MAX_PAGES = 4;
++/** Start radio shows a full page at once, as YouTube Music does. */
++const STATION_BATCH = 50;
+ 
+ let radioInFlight: Promise<void> | null = null;
+ 
+@@ -432,7 +434,10 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
+         const queueIds = () => new Set(get().queue.map(videoIdOf));
+         const feedQueue = (): boolean => {
+           if (radioSession.generation !== generation) return false;
+-          const batch = radioSession.take(queueIds(), RADIO_BATCH);
++          const batch = radioSession.take(
++            queueIds(),
++            get().radioStationActive ? STATION_BATCH : RADIO_BATCH,
++          );
+           if (batch.length === 0) return false;
+           set({
+             ...appendTracks(queueListsOf(get()), batch),
+@@ -452,6 +457,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
+             queueIds: queueIds(),
+             stationTracks: waitingStationTracks(get()),
+             isHidden: hiddenPredicate,
++            asYouTube: get().radioStationActive,
+           });
+           if (radioSession.generation !== generation) return;
+           if (!fed) fed = feedQueue();
+@@ -868,6 +874,8 @@ export const useMusicPlayerStore = create<MusicPlayerState>((set, get) => ({
+       queueSource: null,
+       ...viewForNewSong(),
+     });
++    // Fill the queue now rather than waiting for the audio to start.
++    void get()._ensureRadio();
+     await get()._loadIndex(0);
+   },
+ 
