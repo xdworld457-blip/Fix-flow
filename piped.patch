@@ -1,11 +1,179 @@
+diff --git a/src-tauri/src/api/innertube/music/playback.rs b/src-tauri/src/api/innertube/music/playback.rs
+index f1212da9aec5fffee25d9aab11e2316b92867c1a..357a453cd17e77ea0dc4307fff64030af65533b8 100644
+--- a/src-tauri/src/api/innertube/music/playback.rs
++++ b/src-tauri/src/api/innertube/music/playback.rs
+@@ -11,7 +11,9 @@
+ //!
+ //! It is completely independent of the video extractor's `get_stream_info`.
+ 
+-use std::time::Duration;
++use std::collections::HashMap;
++use std::sync::{LazyLock, Mutex};
++use std::time::{Duration, Instant};
+ 
+ use crate::api::innertube::json::loudness::music_loudness_db;
+ use serde_json::Value;
+@@ -33,6 +35,83 @@ use crate::models::music_stream::{MusicAudioQuality, MusicCodec, MusicStreamInfo
+ /// stalled request left the player spinning for as long as the socket lived.
+ const MUSIC_CLIENT_TIMEOUT: Duration = Duration::from_secs(6);
+ 
++/// A link is checked by its first bytes before the player gets it.
++const LINK_CHECK_TIMEOUT: Duration = Duration::from_secs(4);
++/// Asking again for a song this soon means the last link did not play.
++const ASKED_AGAIN_WITHIN: Duration = Duration::from_secs(90);
++
++/// The clients whose links were handed out lately, per song.
++static HANDED_OUT: LazyLock<Mutex<HashMap<String, (Instant, Vec<String>)>>> =
++    LazyLock::new(Mutex::default);
++
++fn handed_out(video_id: &str) -> Vec<String> {
++    HANDED_OUT
++        .lock()
++        .ok()
++        .and_then(|map| {
++            map.get(video_id)
++                .filter(|(at, _)| at.elapsed() < ASKED_AGAIN_WITHIN)
++                .map(|(_, clients)| clients.clone())
++        })
++        .unwrap_or_default()
++}
++
++fn remember_handed_out(video_id: &str, client: &str) {
++    let Ok(mut map) = HANDED_OUT.lock() else {
++        return;
++    };
++    map.retain(|_, (at, _)| at.elapsed() < ASKED_AGAIN_WITHIN);
++    let (at, clients) = map
++        .entry(video_id.to_string())
++        .or_insert_with(|| (Instant::now(), Vec::new()));
++    *at = Instant::now();
++    clients.retain(|name| name != client);
++    clients.push(client.to_string());
++}
++
++/// Clients already tried for this song go to the back, the latest one last. None is dropped.
++fn tried_last<T>(ladder: Vec<T>, name: impl Fn(&T) -> &str, tried: &[String]) -> Vec<T> {
++    let mut ladder = ladder;
++    ladder.sort_by_key(|client| {
++        tried
++            .iter()
++            .position(|used| used == name(client))
++            .map_or(0, |index| index + 1)
++    });
++    ladder
++}
++
++/// MP4 (`ftyp`) and `WebM` (EBML) are the only containers the ladder picks.
++fn looks_like_audio(head: &[u8]) -> bool {
++    head.get(4..8) == Some(b"ftyp") || head.starts_with(&[0x1A, 0x45, 0xDF, 0xA3])
++}
++
++/// False only when the server clearly answers with something that is not the
++/// song. A timeout or a dropped connection says nothing about the link.
++async fn link_works(url: &str, user_agent: &str) -> bool {
++    static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
++    let request = CLIENT
++        .get(url)
++        .header("User-Agent", user_agent)
++        .header("Range", "bytes=0-15")
++        .timeout(LINK_CHECK_TIMEOUT);
++    let Ok(mut response) = request.send().await else {
++        return true;
++    };
++    if !response.status().is_success() {
++        return false;
++    }
++    let mut head = Vec::new();
++    while head.len() < 8 {
++        match response.chunk().await {
++            Ok(Some(chunk)) => head.extend_from_slice(&chunk),
++            Ok(None) => break,
++            Err(_) => return true,
++        }
++    }
++    looks_like_audio(&head)
++}
++
+ /// What one client answered for a track.
+ enum ClientAnswer {
+     Playable(Box<MusicStreamInfo>),
+@@ -68,7 +147,15 @@ impl InnertubeClient {
+         let mut identity_refreshed = false;
+         let mut reported: Option<Refusal> = None;
+ 
+-        for client in gated_last(clients::DIRECT_AUDIO_CLIENTS, |client| client.name) {
++        // The first link that failed the check, used only if no client passes it.
++        let mut unchecked: Option<MusicStreamInfo> = None;
++
++        let ladder = tried_last(
++            gated_last(clients::DIRECT_AUDIO_CLIENTS, |client| client.name),
++            |client| client.name,
++            &handed_out(video_id),
++        );
++        for client in ladder {
+             let mut answer = self
+                 .ask_music_client(client, video_id, audio_quality, codec, visitor.as_deref())
+                 .await;
+@@ -95,7 +182,14 @@ impl InnertubeClient {
+             }
+ 
+             match answer {
+-                ClientAnswer::Playable(info) => return Ok(*info),
++                ClientAnswer::Playable(info) => {
++                    if link_works(&info.audio_url, &info.user_agent).await {
++                        remember_handed_out(video_id, client.name);
++                        return Ok(*info);
++                    }
++                    warn!(client = client.name, "music link failed its check");
++                    unchecked.get_or_insert(*info);
++                }
+                 ClientAnswer::Refused(refusal) => {
+                     warn!(
+                         client = client.name,
+@@ -114,6 +208,11 @@ impl InnertubeClient {
+             }
+         }
+ 
++        if let Some(info) = unchecked {
++            remember_handed_out(video_id, &info.used_client);
++            return Ok(info);
++        }
++
+         Err(reported.map_or_else(
+             || {
+                 AppError::Extractor(format!(
+@@ -511,6 +610,23 @@ mod tests {
+         assert!(pick_audio_format(&only_drc, MusicAudioQuality::High, MusicCodec::Any).is_some());
+     }
+ 
++    #[test]
++    fn only_mp4_and_webm_count_as_audio() {
++        assert!(looks_like_audio(b"\0\0\0\x18ftypdash"));
++        assert!(looks_like_audio(&[0x1A, 0x45, 0xDF, 0xA3, 0x9F]));
++        assert!(!looks_like_audio(b"#EXTM3U\n#EXT-X"));
++        assert!(!looks_like_audio(b"<!DOCTYPE html>"));
++        assert!(!looks_like_audio(b""));
++    }
++
++    #[test]
++    fn a_song_asked_for_again_starts_with_another_client() {
++        let ladder = vec!["a", "b", "c"];
++        let tried = vec!["a".to_string(), "b".to_string()];
++        assert_eq!(tried_last(ladder.clone(), |c| c, &tried), ["c", "a", "b"]);
++        assert_eq!(tried_last(ladder, |c| c, &[]), ["a", "b", "c"]);
++    }
++
+     #[test]
+     fn premium_wording_is_reported_as_music_premium() {
+         let playability = json!({
 diff --git a/src-tauri/src/commands/music.rs b/src-tauri/src/commands/music.rs
-index 16430ab..b9d5486 100644
+index 3f683ac4b6de6e21b942d9da76c66e13810ecb0e..8d2392c456a9369c58b7f4ebf8f0d180a08d8901 100644
 --- a/src-tauri/src/commands/music.rs
 +++ b/src-tauri/src/commands/music.rs
 @@ -400,6 +400,7 @@ pub async fn get_music_stream(
      video_id: String,
      audio_quality: Option<String>,
-     prefer_aac: Option<bool>,
+     codec: Option<MusicCodec>,
 +    piped: Option<String>,
      music: State<'_, MusicService>,
      streaming_manager: State<'_, StreamingManager>,
@@ -14,9 +182,9 @@ index 16430ab..b9d5486 100644
  
      // Register the upstream audio URL with the shared proxy and rewrite to a
      // loopback URL — identical mechanism to the video `get_stream_info`.
-+    // Only a retry after a playback failure goes to Piped; if the server has
-+    // nothing, the YouTube answer is used as before.
-+    if prefer_aac.unwrap_or(false)
++    // Only a request for AAC (the retry after a playback failure, or the equalizer and
++    // crossfade) goes to Piped; if the server has nothing, the YouTube answer is used.
++    if codec == Some(MusicCodec::Aac)
 +        && let Some(server) = piped
 +        && let Some((url, mime)) = piped_audio(&server, &video_id).await
 +    {
@@ -63,15 +231,17 @@ index 16430ab..b9d5486 100644
      url: String,
 diff --git a/src/components/settings/music/MusicPipedSettings.tsx b/src/components/settings/music/MusicPipedSettings.tsx
 new file mode 100644
-index 0000000..1f0709c
+index 0000000000000000000000000000000000000000..826dde44cd6ab34478d669ffeb87b8315ae5b990
 --- /dev/null
 +++ b/src/components/settings/music/MusicPipedSettings.tsx
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,56 @@
 +import { useState } from "react";
++
++import { profileStorage } from "../../../lib/storage/profileStorage";
 +
 +const read = (key: string, fallback: string) => {
 +  try {
-+    return localStorage.getItem(key) ?? fallback;
++    return profileStorage.getItem(key) ?? fallback;
 +  } catch {
 +    return fallback;
 +  }
@@ -82,7 +252,7 @@ index 0000000..1f0709c
 +  const [url, setUrl] = useState(() => read("flow_piped_url", "https://pipedapi.kavin.rocks"));
 +  const save = (key: string, value: string) => {
 +    try {
-+      localStorage.setItem(key, value);
++      profileStorage.setItem(key, value);
 +    } catch {
 +      // Storage blocked: the choice lasts only while this page is open.
 +    }
@@ -122,7 +292,7 @@ index 0000000..1f0709c
 +  );
 +}
 diff --git a/src/components/settings/tabs/MusicTab.tsx b/src/components/settings/tabs/MusicTab.tsx
-index 99b4841..fc27645 100644
+index 99b48418802255d23cf408ef417be0bdbfa2508c..fc27645a04bcc59cb9ee6b83f05d6d6ba047f499 100644
 --- a/src/components/settings/tabs/MusicTab.tsx
 +++ b/src/components/settings/tabs/MusicTab.tsx
 @@ -1,3 +1,4 @@
@@ -139,18 +309,26 @@ index 99b4841..fc27645 100644
        <SettingsGroup title={getString('settings_group_music_integrations')}>
          <MusicTraySetting />
 diff --git a/src/lib/api/music.ts b/src/lib/api/music.ts
-index 3613aca..68297ab 100644
+index b7a9db7f327068f9ef9e2d3099421773eda5e6f8..51d05ff53691f4a55dbc51377fc7d3b245bb73db 100644
 --- a/src/lib/api/music.ts
 +++ b/src/lib/api/music.ts
-@@ -202,6 +202,16 @@ export function getMusicLyricsTyped(videoId: string): Promise<MusicLyrics | null
+@@ -4,6 +4,7 @@
+ 
+ import { isDeepFlowCurrentlyActive } from "../deepFlow";
+ import { invokeBackend } from "./errors";
++import { profileStorage } from "../storage/profileStorage";
+ import type {
+   AlbumItem,
+   AlbumPage,
+@@ -202,6 +203,16 @@ export function getMusicLyricsTyped(videoId: string): Promise<MusicLyrics | null
  
  // --- Playback -------------------------------------------------------------
  
 +/** The Piped server to fall back on, or null while the setting is off. */
 +function pipedInstance(): string | null {
 +  try {
-+    if (localStorage.getItem("flow_piped_on") !== "true") return null;
-+    return localStorage.getItem("flow_piped_url") || "https://pipedapi.kavin.rocks";
++    if (profileStorage.getItem("flow_piped_on") !== "true") return null;
++    return profileStorage.getItem("flow_piped_url") || "https://pipedapi.kavin.rocks";
 +  } catch {
 +    return null;
 +  }
@@ -159,12 +337,12 @@ index 3613aca..68297ab 100644
  /**
   * Resolve a proxied, playable audio stream for a music track. The returned
   * `audioUrl` is already a local proxy URL (`http://127.0.0.1:{port}/stream/…`)
-@@ -214,7 +224,7 @@ export function getMusicStream(
+@@ -217,7 +228,7 @@ export function getMusicStream(
    audioQuality: MusicAudioQuality = "Auto",
-   preferAac = false,
+   codec: MusicCodec | null = null,
  ): Promise<MusicStreamInfo> {
--  return invokeBackend<MusicStreamInfo>("get_music_stream", { videoId, audioQuality, preferAac });
-+  return invokeBackend<MusicStreamInfo>("get_music_stream", { videoId, audioQuality, preferAac, piped: pipedInstance() });
+-  return invokeBackend<MusicStreamInfo>("get_music_stream", { videoId, audioQuality, codec });
++  return invokeBackend<MusicStreamInfo>("get_music_stream", { videoId, audioQuality, codec, piped: pipedInstance() });
  }
  
  // --- Music brain (dedicated, entity-based; separate from the video engine) -----
