@@ -35,6 +35,16 @@ jobs:
         run: git apply --3way --index mine/mochi.patch
       - name: Add names, sidebar and like button
         run: git apply --3way --index mine/final.patch
+      - name: Fix the taskbar icon
+        run: git apply --3way --index mine/icon.patch
+      - name: Send backup audio as a normal file
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed -i 's/SERVE_AAC_AS_HLS: bool = true;/SERVE_AAC_AS_HLS: bool = false;/' src-tauri/src/streaming/hls.rs
+          grep -q 'SERVE_AAC_AS_HLS: bool = false' src-tauri/src/streaming/hls.rs
+      - name: Add the Piped backup switch
+        run: git apply --3way --index mine/piped.patch
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -42,6 +52,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
       - run: pnpm install --frozen-lockfile
       - run: pnpm tauri build --config src-tauri/tauri.local.conf.json --bundles nsis
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
