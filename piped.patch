@@ -1,0 +1,170 @@
+diff --git a/src-tauri/src/commands/music.rs b/src-tauri/src/commands/music.rs
+index 16430ab..b9d5486 100644
+--- a/src-tauri/src/commands/music.rs
++++ b/src-tauri/src/commands/music.rs
+@@ -400,6 +400,7 @@ pub async fn get_music_stream(
+     video_id: String,
+     audio_quality: Option<String>,
+     prefer_aac: Option<bool>,
++    piped: Option<String>,
+     music: State<'_, MusicService>,
+     streaming_manager: State<'_, StreamingManager>,
+ ) -> CmdResult<MusicStreamInfo> {
+@@ -418,6 +419,16 @@ pub async fn get_music_stream(
+ 
+     // Register the upstream audio URL with the shared proxy and rewrite to a
+     // loopback URL — identical mechanism to the video `get_stream_info`.
++    // Only a retry after a playback failure goes to Piped; if the server has
++    // nothing, the YouTube answer is used as before.
++    if prefer_aac.unwrap_or(false)
++        && let Some(server) = piped
++        && let Some((url, mime)) = piped_audio(&server, &video_id).await
++    {
++        info.audio_url = url;
++        info.mime_type = mime;
++    }
++
+     let token = uuid::Uuid::new_v4().to_string();
+     let content_type = info
+         .mime_type
+@@ -451,6 +462,33 @@ pub async fn get_music_stream(
+     Ok(info)
+ }
+ 
++/// The best AAC stream a Piped server offers for a song.
++async fn piped_audio(server: &str, video_id: &str) -> Option<(String, String)> {
++    let address = format!("{}/streams/{video_id}", server.trim_end_matches('/'));
++    if !address.starts_with("https://") {
++        return None;
++    }
++    let body: serde_json::Value = reqwest::Client::new()
++        .get(address)
++        .timeout(std::time::Duration::from_secs(8))
++        .send()
++        .await
++        .ok()?
++        .error_for_status()
++        .ok()?
++        .json()
++        .await
++        .ok()?;
++    let best = body["audioStreams"]
++        .as_array()?
++        .iter()
++        .filter(|stream| stream["mimeType"] == "audio/mp4")
++        .max_by_key(|stream| stream["bitrate"].as_u64().unwrap_or(0))?;
++    let url = best["url"].as_str()?;
++    url.starts_with("https://")
++        .then(|| (url.to_string(), "audio/mp4".to_string()))
++}
++
+ #[tauri::command]
+ pub async fn proxy_image_url(
+     url: String,
+diff --git a/src/components/settings/music/MusicPipedSettings.tsx b/src/components/settings/music/MusicPipedSettings.tsx
+new file mode 100644
+index 0000000..1f0709c
+--- /dev/null
++++ b/src/components/settings/music/MusicPipedSettings.tsx
+@@ -0,0 +1,54 @@
++import { useState } from "react";
++
++const read = (key: string, fallback: string) => {
++  try {
++    return localStorage.getItem(key) ?? fallback;
++  } catch {
++    return fallback;
++  }
++};
++
++export function MusicPipedSettings() {
++  const [on, setOn] = useState(() => read("flow_piped_on", "false") === "true");
++  const [url, setUrl] = useState(() => read("flow_piped_url", "https://pipedapi.kavin.rocks"));
++  const save = (key: string, value: string) => {
++    try {
++      localStorage.setItem(key, value);
++    } catch {
++      // Storage blocked: the choice lasts only while this page is open.
++    }
++  };
++
++  return (
++    <section className="rounded-2xl border border-[var(--color-outline-variant)] p-4">
++      <label className="flex cursor-pointer items-center justify-between gap-4">
++        <span>
++          <span className="block font-medium text-[var(--color-on-surface)]">Piped backup</span>
++          <span className="block text-sm text-[var(--color-on-surface-variant)]">
++            If a song fails to play, fetch it through a Piped server. The server's owner can see what you request.
++          </span>
++        </span>
++        <input
++          type="checkbox"
++          className="h-5 w-5 accent-[var(--color-primary)]"
++          checked={on}
++          onChange={(event) => {
++            setOn(event.target.checked);
++            save("flow_piped_on", String(event.target.checked));
++          }}
++        />
++      </label>
++      {on && (
++        <input
++          aria-label="Piped server address"
++          className="mt-3 w-full rounded-lg border border-[var(--color-outline-variant)] bg-transparent px-3 py-2 text-sm text-[var(--color-on-surface)]"
++          value={url}
++          onChange={(event) => {
++            setUrl(event.target.value);
++            save("flow_piped_url", event.target.value.trim());
++          }}
++        />
++      )}
++    </section>
++  );
++}
+diff --git a/src/components/settings/tabs/MusicTab.tsx b/src/components/settings/tabs/MusicTab.tsx
+index 99b4841..fc27645 100644
+--- a/src/components/settings/tabs/MusicTab.tsx
++++ b/src/components/settings/tabs/MusicTab.tsx
+@@ -1,3 +1,4 @@
++import { MusicPipedSettings } from "../music/MusicPipedSettings";
+ import { SettingsGroup } from '../SettingsGroup';
+ import { MusicTraySetting } from '../MusicTraySetting';
+ import { MusicAudioSettings } from '../music/MusicAudioSettings';
+@@ -16,6 +17,7 @@ export function MusicTab() {
+       <MusicAudioSettings />
+       <MusicNowPlayingSettings />
+       <MusicMiniPlayerSettings />
++      <MusicPipedSettings />
+       <MusicHomeSettings />
+       <SettingsGroup title={getString('settings_group_music_integrations')}>
+         <MusicTraySetting />
+diff --git a/src/lib/api/music.ts b/src/lib/api/music.ts
+index 3613aca..68297ab 100644
+--- a/src/lib/api/music.ts
++++ b/src/lib/api/music.ts
+@@ -202,6 +202,16 @@ export function getMusicLyricsTyped(videoId: string): Promise<MusicLyrics | null
+ 
+ // --- Playback -------------------------------------------------------------
+ 
++/** The Piped server to fall back on, or null while the setting is off. */
++function pipedInstance(): string | null {
++  try {
++    if (localStorage.getItem("flow_piped_on") !== "true") return null;
++    return localStorage.getItem("flow_piped_url") || "https://pipedapi.kavin.rocks";
++  } catch {
++    return null;
++  }
++}
++
+ /**
+  * Resolve a proxied, playable audio stream for a music track. The returned
+  * `audioUrl` is already a local proxy URL (`http://127.0.0.1:{port}/stream/…`)
+@@ -214,7 +224,7 @@ export function getMusicStream(
+   audioQuality: MusicAudioQuality = "Auto",
+   preferAac = false,
+ ): Promise<MusicStreamInfo> {
+-  return invokeBackend<MusicStreamInfo>("get_music_stream", { videoId, audioQuality, preferAac });
++  return invokeBackend<MusicStreamInfo>("get_music_stream", { videoId, audioQuality, preferAac, piped: pipedInstance() });
+ }
+ 
+ // --- Music brain (dedicated, entity-based; separate from the video engine) -----
