@@ -45,6 +45,8 @@ jobs:
           grep -q 'SERVE_AAC_AS_HLS: bool = false' src-tauri/src/streaming/hls.rs
       - name: Add the Piped backup switch
         run: git apply --3way --index mine/piped.patch
+      - name: Add the YouTube account sign-in
+        run: git apply --3way --index mine/account.patch
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
