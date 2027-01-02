@@ -1,0 +1,1302 @@
+diff --git a/src-tauri/Cargo.lock b/src-tauri/Cargo.lock
+index 96c7a43be9510e60a9d0618ece07f55a67add812..9c7afdb5d9f58581e90cdea88953f957d5f30d26 100644
+--- a/src-tauri/Cargo.lock
++++ b/src-tauri/Cargo.lock
+@@ -1687,6 +1687,7 @@ dependencies = [
+  "rust-ini",
+  "serde",
+  "serde_json",
++ "sha1 0.11.0",
+  "sha2 0.11.1",
+  "snowstem",
+  "sqlx",
+diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
+index ad598b24e0707845a8a2f1ef66a398ca942b702d..ff09f1f9b9386c44510203a69de200e118d06796 100644
+--- a/src-tauri/Cargo.toml
++++ b/src-tauri/Cargo.toml
+@@ -78,6 +78,7 @@ icu_segmenter = { version = "2", default-features = false, features = ["compiled
+ aes-gcm = "0.11"
+ hkdf = "0.13"
+ hmac = "0.13"
++sha1 = "0.11"
+ sha2 = "0.11"
+ rand = "0.10"
+ zeroize = { version = "1", features = ["derive"] }
+diff --git a/src-tauri/src/api/innertube/music/playlist.rs b/src-tauri/src/api/innertube/music/playlist.rs
+index ee739be788061f78df3c32a02df71de32bb8b97f..f70b2e51bc13e4f09469db2b8595bc648be83d03 100644
+--- a/src-tauri/src/api/innertube/music/playlist.rs
++++ b/src-tauri/src/api/innertube/music/playlist.rs
+@@ -72,43 +72,48 @@ impl InnertubeClient {
+         token: &str,
+     ) -> AppResult<(Vec<SongItem>, Option<String>)> {
+         let res = self.music_browse(None, None, Some(token)).await?;
++        Ok(parse_playlist_continuation(&res))
++    }
++}
+ 
+-        let mut songs = Vec::new();
+-        let mut seen = HashSet::new();
+-        let cont = &res["continuationContents"];
+-
+-        // Collect rows from every known continuation shape: a section-list
+-        // continuation wrapping shelves, the direct shelf continuations, and the
+-        // append-action items. (Mirrors mobile `playlistContinuation`.)
+-        if let Some(arr) = cont["sectionListContinuation"]["contents"].as_array() {
+-            for section in arr {
+-                for key in ["musicPlaylistShelfRenderer", "musicShelfRenderer"] {
+-                    collect_playlist_rows(&section[key]["contents"], &mut songs, &mut seen);
+-                }
++/// The tracks and next token of one continuation page.
++pub(crate) fn parse_playlist_continuation(res: &Value) -> (Vec<SongItem>, Option<String>) {
++    let mut songs = Vec::new();
++    let mut seen = HashSet::new();
++    let cont = &res["continuationContents"];
++
++    // Collect rows from every known continuation shape: a section-list
++    // continuation wrapping shelves, the direct shelf continuations, and the
++    // append-action items. (Mirrors mobile `playlistContinuation`.)
++    if let Some(arr) = cont["sectionListContinuation"]["contents"].as_array() {
++        for section in arr {
++            for key in ["musicPlaylistShelfRenderer", "musicShelfRenderer"] {
++                collect_playlist_rows(&section[key]["contents"], &mut songs, &mut seen);
+             }
+         }
+-        collect_playlist_rows(
+-            &cont["musicPlaylistShelfContinuation"]["contents"],
+-            &mut songs,
+-            &mut seen,
+-        );
+-        collect_playlist_rows(
+-            &cont["musicShelfContinuation"]["contents"],
+-            &mut songs,
+-            &mut seen,
+-        );
+-        if let Some(actions) = res["onResponseReceivedActions"].as_array() {
+-            for action in actions {
+-                collect_playlist_rows(
+-                    &action["appendContinuationItemsAction"]["continuationItems"],
+-                    &mut songs,
+-                    &mut seen,
+-                );
+-            }
++    }
++    collect_playlist_rows(
++        &cont["musicPlaylistShelfContinuation"]["contents"],
++        &mut songs,
++        &mut seen,
++    );
++    collect_playlist_rows(
++        &cont["musicShelfContinuation"]["contents"],
++        &mut songs,
++        &mut seen,
++    );
++    if let Some(actions) = res["onResponseReceivedActions"].as_array() {
++        for action in actions {
++            collect_playlist_rows(
++                &action["appendContinuationItemsAction"]["continuationItems"],
++                &mut songs,
++                &mut seen,
++            );
+         }
++    }
+ 
+-        // Next token, in mobile's resolution order (section-list first).
+-        let next = continuation::from_continuations(&cont["sectionListContinuation"])
++    // Next token, in mobile's resolution order (section-list first).
++    let next = continuation::from_continuations(&cont["sectionListContinuation"])
+             .or_else(|| continuation::from_continuations(&cont["musicPlaylistShelfContinuation"]))
+             .or_else(|| continuation::from_continuations(&cont["musicShelfContinuation"]))
+             .or_else(|| {
+@@ -122,11 +127,10 @@ impl InnertubeClient {
+                 )
+             });
+ 
+-        Ok((songs, next))
+-    }
++    (songs, next)
+ }
+ 
+-fn find_playlist_header(res: &Value) -> &Value {
++pub(crate) fn find_playlist_header(res: &Value) -> &Value {
+     for key in [
+         "musicResponsiveHeaderRenderer",
+         "musicEditablePlaylistDetailHeaderRenderer",
+@@ -146,7 +150,7 @@ fn find_playlist_header(res: &Value) -> &Value {
+     &res["header"]["musicResponsiveHeaderRenderer"]
+ }
+ 
+-fn collect_playlist_tracks(res: &Value) -> (Vec<SongItem>, Option<String>) {
++pub(crate) fn collect_playlist_tracks(res: &Value) -> (Vec<SongItem>, Option<String>) {
+     let mut songs = Vec::new();
+     let mut cont = None;
+     let mut seen = HashSet::new();
+diff --git a/src-tauri/src/commands/mod.rs b/src-tauri/src/commands/mod.rs
+index 7756eb367d5dd0c17efd3adcc9a001872dd7aa17..17f8b060dd4766e7ef7200f31fc37b5021bd5a5e 100644
+--- a/src-tauri/src/commands/mod.rs
++++ b/src-tauri/src/commands/mod.rs
+@@ -29,6 +29,7 @@ pub mod recommendation;
+ pub mod scrobble;
+ pub mod shorts;
+ pub mod spotify;
++pub mod youtube_account;
+ pub mod subscription_posts;
+ pub mod subtitle_file;
+ pub mod sync;
+diff --git a/src-tauri/src/commands/youtube_account.rs b/src-tauri/src/commands/youtube_account.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e6024bb03849943916d0d26f12bffc6243427880
+--- /dev/null
++++ b/src-tauri/src/commands/youtube_account.rs
+@@ -0,0 +1,588 @@
++//! Signs in to YouTube in its own window, reads the account's library and
++//! feeds, and reports plays to its watch history.
++//!
++//! The session stays in the webview's own cookie store, which the system
++//! webview keeps between launches, so Flow copies no password or cookie
++//! anywhere. Search, stream links and downloads stay signed out.
++
++use std::collections::HashSet;
++
++use serde::Serialize;
++use serde_json::{Value, json};
++use sha1::{Digest, Sha1};
++use tauri::{AppHandle, Manager, Runtime, Url, WebviewUrl, WebviewWindowBuilder};
++
++use crate::api::innertube::core::clients::WEB;
++use crate::api::innertube::music::clients::{MusicClient, WEB_REMIX};
++use crate::api::innertube::music::playlist::{
++    collect_playlist_tracks, parse_playlist_continuation,
++};
++use crate::api::innertube::renderers::lockup::{lockup_item, related_to_video};
++use crate::api::innertube::renderers::video::video_from_renderer;
++use crate::errors::{AppError, ErrorResponse};
++use crate::models::music::SongItem;
++use crate::models::video::VideoSummary;
++
++const SIGN_IN_WINDOW: &str = "youtube-sign-in";
++const ORIGIN: &str = "https://music.youtube.com";
++const VIDEO_ORIGIN: &str = "https://www.youtube.com";
++/// A library longer than this many pages is cut short.
++const MAX_PAGES: usize = 60;
++const SIGN_IN_URL: &str = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F";
++const COOKIE_URLS: [&str; 3] = [
++    "https://music.youtube.com/",
++    "https://www.youtube.com/",
++    "https://accounts.google.com/",
++];
++
++#[derive(Debug, Serialize, PartialEq, Eq)]
++#[serde(rename_all = "camelCase")]
++pub struct AccountPlaylist {
++    id: String,
++    title: String,
++    subtitle: String,
++}
++
++#[derive(Serialize)]
++#[serde(rename_all = "camelCase")]
++pub struct AccountTracks {
++    songs: Vec<SongItem>,
++    continuation: Option<String>,
++}
++
++fn failed(message: impl Into<String>) -> ErrorResponse {
++    ErrorResponse::from(AppError::Internal(message.into()))
++}
++
++/// The signed-in session as request headers, or `None` when signed out.
++struct Session {
++    cookie: String,
++    sapisid: String,
++}
++
++impl Session {
++    fn from_pairs(pairs: &[(String, String)]) -> Option<Self> {
++        let find = |name: &str| pairs.iter().find(|(key, _)| key == name).map(|(_, v)| v);
++        let sapisid = find("SAPISID")
++            .or_else(|| find("__Secure-3PAPISID"))?
++            .clone();
++        let cookie = pairs
++            .iter()
++            .map(|(name, value)| format!("{name}={value}"))
++            .collect::<Vec<_>>()
++            .join("; ");
++        Some(Self { cookie, sapisid })
++    }
++
++    fn authorization(&self, timestamp: i64, origin: &str) -> String {
++        let digest = Sha1::digest(format!("{timestamp} {} {origin}", self.sapisid).as_bytes());
++        let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
++        format!("SAPISIDHASH {timestamp}_{hex}")
++    }
++}
++
++// Reading cookies deadlocks WebView2 on the main thread, so every caller is async.
++fn session<R: Runtime>(app: &AppHandle<R>) -> Result<Option<Session>, ErrorResponse> {
++    let window = app
++        .webview_windows()
++        .into_values()
++        .next()
++        .ok_or_else(|| failed("No Flow window is open"))?;
++    let url = Url::parse(COOKIE_URLS[0]).map_err(|error| failed(error.to_string()))?;
++    let pairs: Vec<(String, String)> = window
++        .cookies_for_url(url)
++        .map_err(|error| failed(format!("Could not read the sign-in: {error}")))?
++        .iter()
++        .map(|cookie| (cookie.name().to_string(), cookie.value().to_string()))
++        .collect();
++    Ok(Session::from_pairs(&pairs))
++}
++
++#[tauri::command]
++pub async fn youtube_account_sign_in<R: Runtime>(app: AppHandle<R>) -> Result<(), ErrorResponse> {
++    if let Some(window) = app.get_webview_window(SIGN_IN_WINDOW) {
++        let _ = window.set_focus();
++        return Ok(());
++    }
++    let url = Url::parse(SIGN_IN_URL).map_err(|error| failed(error.to_string()))?;
++    // No capability names this window, so the pages in it can call nothing in Flow.
++    let mut builder = WebviewWindowBuilder::new(&app, SIGN_IN_WINDOW, WebviewUrl::External(url))
++        .title("Sign in to YouTube")
++        .inner_size(520.0, 720.0);
++    // One webview environment per data folder: these must match the main window's.
++    #[cfg(windows)]
++    {
++        builder = builder.additional_browser_args(crate::webview2::BROWSER_ARGS);
++    }
++    builder
++        .build()
++        .map_err(|error| failed(format!("Could not open the sign-in window: {error}")))?;
++    Ok(())
++}
++
++/// Whether an account is signed in; closes the sign-in window once it is.
++#[tauri::command]
++pub async fn youtube_account_status<R: Runtime>(app: AppHandle<R>) -> Result<bool, ErrorResponse> {
++    let signed_in = session(&app)?.is_some();
++    if signed_in && let Some(window) = app.get_webview_window(SIGN_IN_WINDOW) {
++        let _ = window.close();
++    }
++    Ok(signed_in)
++}
++
++#[tauri::command]
++pub async fn youtube_account_sign_out<R: Runtime>(app: AppHandle<R>) -> Result<(), ErrorResponse> {
++    let window = app
++        .webview_windows()
++        .into_values()
++        .next()
++        .ok_or_else(|| failed("No Flow window is open"))?;
++    for address in COOKIE_URLS {
++        let url = Url::parse(address).map_err(|error| failed(error.to_string()))?;
++        let cookies = window
++            .cookies_for_url(url)
++            .map_err(|error| failed(error.to_string()))?;
++        for cookie in cookies {
++            window
++                .delete_cookie(cookie)
++                .map_err(|error| failed(format!("Could not sign out: {error}")))?;
++        }
++    }
++    Ok(())
++}
++
++#[derive(Clone, Copy)]
++enum Site {
++    Music,
++    Video,
++}
++
++impl Site {
++    const fn origin(self) -> &'static str {
++        match self {
++            Self::Music => ORIGIN,
++            Self::Video => VIDEO_ORIGIN,
++        }
++    }
++
++    const fn client(self) -> &'static MusicClient {
++        match self {
++            Self::Music => &WEB_REMIX,
++            Self::Video => &WEB,
++        }
++    }
++}
++
++/// A request carrying the session. Only ever aimed at the two fixed origins.
++fn signed(
++    request: reqwest::RequestBuilder,
++    session: &Session,
++    site: Site,
++) -> reqwest::RequestBuilder {
++    request
++        .header("Cookie", &session.cookie)
++        .header(
++            "Authorization",
++            session.authorization(chrono::Utc::now().timestamp(), site.origin()),
++        )
++        .header("Origin", site.origin())
++        .header("X-Origin", site.origin())
++        .header("X-Goog-AuthUser", "0")
++        .header("User-Agent", site.client().user_agent)
++        .timeout(std::time::Duration::from_secs(20))
++}
++
++async fn call<R: Runtime>(
++    app: &AppHandle<R>,
++    site: Site,
++    endpoint: &str,
++    mut body: Value,
++) -> Result<Value, ErrorResponse> {
++    let session = session(app)?.ok_or_else(|| failed("Sign in to YouTube first"))?;
++    body["context"] = site.client().context(None, None);
++    let url = format!("{}/youtubei/v1/{endpoint}?prettyPrint=false", site.origin());
++    let response = signed(reqwest::Client::new().post(url), &session, site)
++        .json(&body)
++        .send()
++        .await
++        .map_err(|error| failed(format!("YouTube did not answer: {}", error.without_url())))?;
++    if !response.status().is_success() {
++        return Err(failed(format!(
++            "YouTube refused the request ({}). Sign out and sign in again.",
++            response.status()
++        )));
++    }
++    response
++        .json()
++        .await
++        .map_err(|error| failed(format!("YouTube sent an unreadable answer: {error}")))
++}
++
++fn page_body(browse_id: &str, continuation: Option<&str>) -> Value {
++    match continuation {
++        Some(token) => json!({ "continuation": token }),
++        None => json!({ "browseId": browse_id }),
++    }
++}
++
++async fn browse<R: Runtime>(
++    app: &AppHandle<R>,
++    browse_id: Option<&str>,
++    continuation: Option<&str>,
++) -> Result<Value, ErrorResponse> {
++    let body = page_body(browse_id.unwrap_or_default(), continuation);
++    call(app, Site::Music, "browse", body).await
++}
++
++/// Visits every object key in a response; `visit` returns true to not descend.
++fn walk(value: &Value, visit: &mut impl FnMut(&str, &Value) -> bool) {
++    match value {
++        Value::Object(map) => {
++            for (key, child) in map {
++                if !visit(key, child) {
++                    walk(child, visit);
++                }
++            }
++        }
++        Value::Array(items) => items.iter().for_each(|item| walk(item, visit)),
++        _ => {}
++    }
++}
++
++fn next_token(key: &str, child: &Value) -> Option<String> {
++    matches!(key, "nextContinuationData" | "continuationCommand")
++        .then(|| child["continuation"].as_str().or(child["token"].as_str()))
++        .flatten()
++        .map(str::to_string)
++}
++
++/// The videos of one feed page, whichever card YouTube used, and the next token.
++fn video_page(page: &Value) -> (Vec<VideoSummary>, Option<String>) {
++    let mut videos = Vec::new();
++    let mut next = None;
++    walk(page, &mut |key, child| match key {
++        "videoRenderer"
++        | "gridVideoRenderer"
++        | "compactVideoRenderer"
++        | "playlistVideoRenderer" => {
++            videos.extend(video_from_renderer(child));
++            true
++        }
++        "lockupViewModel" => {
++            if let Some(item) = lockup_item(child).filter(|item| item.item_type == "video") {
++                videos.push(related_to_video(item));
++            }
++            true
++        }
++        _ => {
++            if let Some(token) = next_token(key, child) {
++                next = Some(token);
++            }
++            false
++        }
++    });
++    let mut seen = HashSet::new();
++    videos.retain(|video| seen.insert(video.id.clone()));
++    (videos, next)
++}
++
++#[derive(Serialize)]
++pub struct AccountVideos {
++    videos: Vec<VideoSummary>,
++    continuation: Option<String>,
++}
++
++/// `feed` is `home`, `subscriptions` or `history`.
++#[tauri::command]
++pub async fn youtube_account_videos<R: Runtime>(
++    app: AppHandle<R>,
++    feed: String,
++    continuation: Option<String>,
++) -> Result<AccountVideos, ErrorResponse> {
++    let browse_id = match feed.as_str() {
++        "home" => "FEwhat_to_watch",
++        "subscriptions" => "FEsubscriptions",
++        "history" => "FEhistory",
++        _ => return Err(failed("Unknown feed")),
++    };
++    let body = page_body(browse_id, continuation.as_deref());
++    let (videos, continuation) = video_page(&call(&app, Site::Video, "browse", body).await?);
++    Ok(AccountVideos {
++        videos,
++        continuation,
++    })
++}
++
++#[derive(Serialize, Debug, PartialEq, Eq)]
++#[serde(rename_all = "camelCase")]
++pub struct AccountChannel {
++    id: String,
++    name: String,
++    avatar_url: Option<String>,
++}
++
++fn channel_page(page: &Value, found: &mut Vec<AccountChannel>) -> Option<String> {
++    let mut next = None;
++    walk(page, &mut |key, child| {
++        if key != "channelRenderer" {
++            if let Some(token) = next_token(key, child) {
++                next = Some(token);
++            }
++            return false;
++        }
++        if let Some(id) = child["channelId"].as_str() {
++            let avatar = child["thumbnail"]["thumbnails"]
++                .as_array()
++                .and_then(|all| all.last())
++                .and_then(|best| best["url"].as_str())
++                .map(|url| {
++                    if url.starts_with("//") {
++                        format!("https:{url}")
++                    } else {
++                        url.to_string()
++                    }
++                });
++            found.push(AccountChannel {
++                id: id.to_string(),
++                name: child["title"]["simpleText"]
++                    .as_str()
++                    .unwrap_or(id)
++                    .to_string(),
++                avatar_url: avatar,
++            });
++        }
++        true
++    });
++    next
++}
++
++#[tauri::command]
++pub async fn youtube_account_channels<R: Runtime>(
++    app: AppHandle<R>,
++) -> Result<Vec<AccountChannel>, ErrorResponse> {
++    let mut found = Vec::new();
++    let mut token: Option<String> = None;
++    for _ in 0..MAX_PAGES {
++        let body = page_body("FEchannels", token.as_deref());
++        let page = call(&app, Site::Video, "browse", body).await?;
++        let next = channel_page(&page, &mut found);
++        if next.is_none() || next == token {
++            break;
++        }
++        token = next;
++    }
++    Ok(found)
++}
++
++/// The history-reporting address, if it is one the session may be sent to.
++fn tracking_url(raw: &str, site: Site, cpn: &str) -> Option<Url> {
++    let mut url = Url::parse(raw).ok()?;
++    let host = url.host_str()?;
++    let known = ["s.youtube.com", "www.youtube.com", "music.youtube.com"].contains(&host);
++    if url.scheme() != "https" || !known || url.path() != "/api/stats/playback" {
++        return None;
++    }
++    let own_host = Url::parse(site.origin()).ok()?.host_str()?.to_string();
++    url.set_host(Some(&own_host)).ok()?;
++    url.query_pairs_mut()
++        .append_pair("ver", "2")
++        .append_pair("c", site.client().name)
++        .append_pair("cpn", cpn);
++    Some(url)
++}
++
++/// Adds a song or video to the account's watch history.
++#[tauri::command]
++pub async fn youtube_account_report_play<R: Runtime>(
++    app: AppHandle<R>,
++    video_id: String,
++    music: bool,
++) -> Result<(), ErrorResponse> {
++    let site = if music { Site::Music } else { Site::Video };
++    let player = call(&app, site, "player", json!({ "videoId": video_id })).await?;
++    let raw = player["playbackTracking"]["videostatsPlaybackUrl"]["baseUrl"]
++        .as_str()
++        .ok_or_else(|| failed("YouTube gave no history address for this video"))?;
++    let cpn = uuid::Uuid::new_v4().simple().to_string()[..16].to_string();
++    let url = tracking_url(raw, site, &cpn).ok_or_else(|| failed("Unexpected history address"))?;
++    let session = session(&app)?.ok_or_else(|| failed("Sign in to YouTube first"))?;
++    let response = signed(reqwest::Client::new().get(url), &session, site)
++        .send()
++        .await
++        .map_err(|error| failed(format!("YouTube did not answer: {}", error.without_url())))?;
++    if !response.status().is_success() {
++        return Err(failed(format!(
++            "History was refused ({})",
++            response.status()
++        )));
++    }
++    Ok(())
++}
++
++/// Every playlist tile in a library page, and the token of the next one.
++fn library_page(value: &Value, found: &mut Vec<AccountPlaylist>, next: &mut Option<String>) {
++    let text = |runs: &Value| -> String {
++        runs["runs"]
++            .as_array()
++            .into_iter()
++            .flatten()
++            .filter_map(|run| run["text"].as_str())
++            .collect()
++    };
++    match value {
++        Value::Object(map) => {
++            for (key, child) in map {
++                if key == "musicTwoRowItemRenderer" {
++                    let id = child["navigationEndpoint"]["browseEndpoint"]["browseId"]
++                        .as_str()
++                        .and_then(|id| id.strip_prefix("VL"));
++                    if let Some(id) = id {
++                        found.push(AccountPlaylist {
++                            id: id.to_string(),
++                            title: text(&child["title"]),
++                            subtitle: text(&child["subtitle"]),
++                        });
++                    }
++                    continue;
++                }
++                if matches!(key.as_str(), "nextContinuationData" | "continuationCommand")
++                    && let Some(token) = child["continuation"].as_str().or(child["token"].as_str())
++                {
++                    *next = Some(token.to_string());
++                }
++                library_page(child, found, next);
++            }
++        }
++        Value::Array(items) => {
++            for item in items {
++                library_page(item, found, next);
++            }
++        }
++        _ => {}
++    }
++}
++
++#[tauri::command]
++pub async fn youtube_account_playlists<R: Runtime>(
++    app: AppHandle<R>,
++) -> Result<Vec<AccountPlaylist>, ErrorResponse> {
++    let mut found = Vec::new();
++    let mut token: Option<String> = None;
++    let mut seen_tokens = HashSet::new();
++    loop {
++        let id = token.is_none().then_some("FEmusic_liked_playlists");
++        let page = browse(&app, id, token.as_deref()).await?;
++        token = None;
++        library_page(&page, &mut found, &mut token);
++        match &token {
++            Some(next) if seen_tokens.insert(next.clone()) => {}
++            _ => break,
++        }
++    }
++    let mut ids = HashSet::new();
++    found.retain(|playlist| ids.insert(playlist.id.clone()));
++    Ok(found)
++}
++
++#[tauri::command]
++pub async fn youtube_account_tracks<R: Runtime>(
++    app: AppHandle<R>,
++    playlist_id: String,
++    continuation: Option<String>,
++) -> Result<AccountTracks, ErrorResponse> {
++    let (songs, continuation) = match continuation {
++        Some(token) => parse_playlist_continuation(&browse(&app, None, Some(&token)).await?),
++        None => {
++            let id = format!("VL{playlist_id}");
++            collect_playlist_tracks(&browse(&app, Some(&id), None).await?)
++        }
++    };
++    Ok(AccountTracks {
++        songs,
++        continuation,
++    })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn signs_a_request_only_when_signed_in() {
++        assert!(Session::from_pairs(&[("SOCS".into(), "x".into())]).is_none());
++        let session = Session::from_pairs(&[("SAPISID".into(), "abc".into())]).unwrap();
++        // sha1("1000 abc https://music.youtube.com")
++        let expected = Sha1::digest(b"1000 abc https://music.youtube.com");
++        let hex: String = expected.iter().map(|b| format!("{b:02x}")).collect();
++        assert_eq!(
++            session.authorization(1000, ORIGIN),
++            format!("SAPISIDHASH 1000_{hex}")
++        );
++    }
++
++    #[test]
++    fn the_session_only_goes_to_youtube_history_addresses() {
++        let ok = tracking_url(
++            "https://s.youtube.com/api/stats/playback?docid=x",
++            Site::Music,
++            "abc",
++        )
++        .expect("accepted");
++        assert_eq!(ok.host_str(), Some("music.youtube.com"));
++        for bad in [
++            "https://evil.example/api/stats/playback",
++            "http://s.youtube.com/api/stats/playback",
++            "https://s.youtube.com/api/other",
++        ] {
++            assert!(tracking_url(bad, Site::Video, "abc").is_none(), "{bad}");
++        }
++    }
++
++    #[test]
++    fn reads_subscribed_channels_and_feed_videos() {
++        let page = json!({ "a": [
++            { "channelRenderer": { "channelId": "UC1", "title": { "simpleText": "One" },
++                "thumbnail": { "thumbnails": [{ "url": "//yt3.example/a" }] } } },
++            { "continuationCommand": { "token": "t2" } },
++        ] });
++        let mut found = Vec::new();
++        assert_eq!(channel_page(&page, &mut found).as_deref(), Some("t2"));
++        assert_eq!(
++            found[0].avatar_url.as_deref(),
++            Some("https://yt3.example/a")
++        );
++
++        let feed = json!({ "contents": [
++            { "richItemRenderer": { "content": { "videoRenderer": {
++                "videoId": "abc12345678", "title": { "runs": [{ "text": "T" }] } } } } },
++        ] });
++        let (videos, next) = video_page(&feed);
++        assert_eq!(videos.len(), 1);
++        assert!(next.is_none());
++    }
++
++    #[test]
++    fn reads_playlist_tiles_and_the_next_page() {
++        let page = json!({ "grid": {
++            "items": [
++                { "musicTwoRowItemRenderer": {
++                    "title": { "runs": [{ "text": "Road" }] },
++                    "subtitle": { "runs": [{ "text": "12 songs" }] },
++                    "navigationEndpoint": { "browseEndpoint": { "browseId": "VLPL1" } } } },
++                { "musicTwoRowItemRenderer": { "title": { "runs": [{ "text": "New playlist" }] } } },
++            ],
++            "continuations": [{ "nextContinuationData": { "continuation": "more" } }],
++        } });
++        let (mut found, mut next) = (Vec::new(), None);
++        library_page(&page, &mut found, &mut next);
++        assert_eq!(
++            found,
++            vec![AccountPlaylist {
++                id: "PL1".into(),
++                title: "Road".into(),
++                subtitle: "12 songs".into(),
++            }]
++        );
++        assert_eq!(next.as_deref(), Some("more"));
++    }
++}
+diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
+index 107e01a23d4dcae2184bb88471947ed71ba90691..4d01fa4a4ff05a4b87f0f521663f6b6427a896c0 100644
+--- a/src-tauri/src/lib.rs
++++ b/src-tauri/src/lib.rs
+@@ -753,6 +753,14 @@ pub fn run() {
+             commands::cache::clear_cache,
+             commands::cache::set_cache_limit,
+             commands::spotify::get_spotify_playlist,
++            commands::youtube_account::youtube_account_sign_in,
++            commands::youtube_account::youtube_account_status,
++            commands::youtube_account::youtube_account_sign_out,
++            commands::youtube_account::youtube_account_playlists,
++            commands::youtube_account::youtube_account_tracks,
++            commands::youtube_account::youtube_account_videos,
++            commands::youtube_account::youtube_account_channels,
++            commands::youtube_account::youtube_account_report_play,
+             commands::backup_files::export_backup_file,
+             commands::backup_files::read_backup,
+             commands::backup_files::import_other_app,
+diff --git a/src/App.css b/src/App.css
+index a240845f33f61cdd2cc58fc6806b3b9be99d4b80..b27d021cf2a7273f9d3fbf0151dfd7bb3ba9e160 100644
+--- a/src/App.css
++++ b/src/App.css
+@@ -1113,3 +1113,30 @@ aside[data-expanded] a[aria-current="page"] {
+ @media (prefers-reduced-motion: reduce) {
+   aside[data-expanded] :is(a, button) { transition: none; transform: none; }
+ }
++
++/* A page settles into place instead of snapping in. */
++@keyframes flow-page-in {
++  from { opacity: 0; transform: translateY(8px); }
++  to { opacity: 1; transform: none; }
++}
++.flow-page-in { animation: flow-page-in 220ms ease-out; }
++
++/* The open page's sidebar row carries an accent bar, and its icon lifts on hover. */
++aside[data-expanded] a[aria-current="page"]::before {
++  content: "";
++  position: absolute;
++  inset-block: 22%;
++  inset-inline-start: 0;
++  width: 3px;
++  border-radius: 3px;
++  background: var(--color-primary);
++}
++aside[data-expanded] :is(a, button) > span:first-child { transition: transform 160ms ease-out; }
++aside[data-expanded] :is(a, button):hover > span:first-child { transform: scale(1.12); }
++aside[data-expanded] :is(a, button):is(:hover, :focus-visible) {
++  box-shadow: 0 0 8px color-mix(in srgb, var(--color-primary) 22%, transparent);
++}
++@media (prefers-reduced-motion: reduce) {
++  .flow-page-in { animation: none; }
++  aside[data-expanded] :is(a, button) > span:first-child { transition: none; transform: none; }
++}
+diff --git a/src/App.tsx b/src/App.tsx
+index 1bd6567d57d63c9f24adf05f24f31916647dbb49..a6b4dc230435321a64a575b10cffb6e6d2da5260 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -45,6 +45,8 @@ import MusicCollectionPage from "./pages/music/MusicCollectionPage";
+ import Search from "./pages/Search";
+ import ExploreCategories from "./pages/ExploreCategories";
+ import Subscriptions from "./pages/Subscriptions";
++import YoutubeAccount from "./pages/YoutubeAccount";
++import { useYoutubeAccountStore } from "./store/useYoutubeAccountStore";
+ import History from "./pages/History";
+ import RecapPage from "./pages/RecapPage";
+ import Downloads from "./pages/Downloads";
+@@ -201,6 +203,12 @@ function App() {
+     to every page and end up as the `onPlay`/`onAddToQueue` prop of every card, so
+     a fresh closure per render defeats `React.memo(VideoCard)` for the whole feed.
+   */
++  // Brings the signed-in account up to date, quietly, once Flow has settled.
++  useEffect(() => {
++    const timer = window.setTimeout(() => void useYoutubeAccountStore.getState().syncIfStale(), 8000);
++    return () => window.clearTimeout(timer);
++  }, []);
++
+   const handlePlayVideo = useCallback((video: VideoSummary) => {
+     setQueue([video], 0);
+     navigate(`/watch/${video.id}`);
+@@ -281,6 +289,9 @@ function App() {
+           <Route path="channel/:channelId" element={
+             <Channel onPlay={handlePlayVideo} onAddToQueue={handleAddToQueue} />
+           } />
++          <Route path="youtube-account" element={
++            <YoutubeAccount onPlay={handlePlayVideo} onAddToQueue={handleAddToQueue} />
++          } />
+           <Route path="playlists" element={
+             <Playlists onPlay={handlePlayVideo} />
+           } />
+diff --git a/src/components/layout/Sidebar.tsx b/src/components/layout/Sidebar.tsx
+index 6e7f05435379b0693a88ac4c28e63aca62e17854..a86cbcac38bbaf63d0fb715b3b12c05d93f4bff6 100644
+--- a/src/components/layout/Sidebar.tsx
++++ b/src/components/layout/Sidebar.tsx
+@@ -1,5 +1,5 @@
+ import { useState, type ReactNode } from 'react';
+-import { RefreshCw } from 'lucide-react';
++import { CircleUserRound, RefreshCw } from 'lucide-react';
+ import { useLocation } from 'react-router-dom';
+ import { useUiStore } from '../../store/useUiStore';
+ import { useAppSettingsStore } from '../../store/useAppSettingsStore';
+@@ -101,6 +101,7 @@ export function Sidebar({ mode = 'normal' }: SidebarProps) {
+         <nav className="flex flex-col gap-1.5">
+           <SidebarItem onOpenInNewTab={openInNewTab} to="/" end {...navIconPair('home')} label={getString('home')} onClick={handleHomeClick} collapsed={collapsed} />
+           <SidebarItem onOpenInNewTab={openInNewTab} to="/feed" {...navIconPair('feed')} label={getString('sidebar_flowneuron')} onClick={closeOverlay} collapsed={collapsed} />
++          <SidebarItem onOpenInNewTab={openInNewTab} to="/youtube-account" icon={<CircleUserRound className="h-6 w-6 shrink-0" strokeWidth={1.6} />} label={getString('yt_account_title')} onClick={closeOverlay} collapsed={collapsed} />
+           {showShortsNav && <SidebarItem onOpenInNewTab={openInNewTab} to="/shorts" {...shortsNavIconPair} label={getString('sidebar_shorts')} onClick={closeOverlay} collapsed={collapsed} />}
+           {showCategoriesNav && <SidebarItem onOpenInNewTab={openInNewTab} to="/explore" {...navIconPair('explore')} label={getString('sidebar_explore')} onClick={closeOverlay} collapsed={collapsed} />}
+           {showMusicNav && <SidebarItem onOpenInNewTab={openInNewTab} to="/music" {...navIconPair('music')} label={getString('sidebar_music')} onClick={closeOverlay} collapsed={collapsed} />}
+diff --git a/src/lib/api/recommendation.ts b/src/lib/api/recommendation.ts
+index 8fc8776990611701aa4ec5695758f5ac2a6c9ba0..29ab51819a2a63b55055c99a6b4c02f5e63200ed 100644
+--- a/src/lib/api/recommendation.ts
++++ b/src/lib/api/recommendation.ts
+@@ -1,4 +1,5 @@
+ import type { MusicTasteProfile } from "../../types/music";
++import { PLAY_COUNTS_AFTER, noteAccountPlay } from "./youtubeAccount";
+ import type { VideoSummary } from "../../types/video";
+ import { isDeepFlowCurrentlyActive } from "../deepFlow";
+ import { isTauriEnv } from "./env";
+@@ -86,9 +87,20 @@ export interface WatchReport {
+   playedDelta: number;
+ }
+ 
++let watching = { id: "", seconds: 0 };
++
++/** Adds the video to the signed-in account's history once enough of it has played. */
++function countForAccount(report: WatchReport): void {
++  if (report.videoId !== watching.id) watching = { id: report.videoId, seconds: 0 };
++  watching.seconds += Math.max(0, report.playedDelta);
++  const enough = report.duration > 0 ? Math.min(PLAY_COUNTS_AFTER, report.duration / 2) : PLAY_COUNTS_AFTER;
++  if (watching.seconds >= enough) noteAccountPlay(report.videoId, report.isMusic);
++}
++
+ /** Feeds the backend watch session. It turns a whole viewing into one click and one watch or skip. */
+ export async function reportWatchProgress(report: WatchReport): Promise<void> {
+   if (isDeepFlowCurrentlyActive() || !(await isTauriEnv())) return;
++  countForAccount(report);
+   return invokeBackend<void>("report_watch_progress", { report });
+ }
+ 
+diff --git a/src/lib/api/youtubeAccount.ts b/src/lib/api/youtubeAccount.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..a800f89910ca19a48d4df11eff05de0fc1f90ff7
+--- /dev/null
++++ b/src/lib/api/youtubeAccount.ts
+@@ -0,0 +1,61 @@
++import type { SongItem } from "../../types/music";
++import type { VideoSummary } from "../../types/video";
++import { profileStorage } from "../storage/profileStorage";
++import { invokeBackend } from "./errors";
++
++export type AccountFeed = "home" | "subscriptions" | "history";
++
++export interface AccountPlaylist {
++  id: string;
++  title: string;
++  subtitle: string;
++}
++
++export interface AccountChannel {
++  id: string;
++  name: string;
++  avatarUrl?: string | null;
++}
++
++export const signInYoutube = () => invokeBackend<void>("youtube_account_sign_in");
++export const youtubeSignedIn = () => invokeBackend<boolean>("youtube_account_status");
++export const signOutYoutube = () => invokeBackend<void>("youtube_account_sign_out");
++export const accountPlaylists = () => invokeBackend<AccountPlaylist[]>("youtube_account_playlists");
++export const accountChannels = () => invokeBackend<AccountChannel[]>("youtube_account_channels");
++export const accountVideos = (feed: AccountFeed, continuation?: string) =>
++  invokeBackend<{ videos: VideoSummary[]; continuation: string | null }>("youtube_account_videos", {
++    feed,
++    continuation,
++  });
++export const accountTracks = (playlistId: string, continuation?: string) =>
++  invokeBackend<{ songs: SongItem[]; continuation: string | null }>("youtube_account_tracks", {
++    playlistId,
++    continuation,
++  });
++
++// The sign-in is shared by the whole install, so each Flow profile opts in on its own.
++export const CONNECTED_KEY = "flow_youtube_connected";
++export const SEND_HISTORY_KEY = "flow_youtube_send_history";
++
++/** Seconds of listening or watching before a play counts. */
++export const PLAY_COUNTS_AFTER = 30;
++const REPEAT_AFTER_MS = 30 * 60_000;
++const reported = new Map<string, number>();
++
++/** Adds a play to the account's watch history, when signed in and allowed to. */
++export function noteAccountPlay(videoId: string, music: boolean, now = Date.now()): void {
++  if (!/^[\w-]{11}$/.test(videoId)) return;
++  try {
++    if (profileStorage.getItem(CONNECTED_KEY) !== "true") return;
++    if (profileStorage.getItem(SEND_HISTORY_KEY) === "false") return;
++  } catch {
++    return;
++  }
++  const last = reported.get(videoId);
++  if (last !== undefined && now - last < REPEAT_AFTER_MS) return;
++  reported.set(videoId, now);
++  void invokeBackend<void>("youtube_account_report_play", { videoId, music }).catch((error) => {
++    reported.delete(videoId);
++    console.warn("Could not add the play to YouTube history", error);
++  });
++}
+diff --git a/src/lib/i18n/strings.json b/src/lib/i18n/strings.json
+index eefadc222cb4c78d057aac973cbc3323c9fa1f74..71c8a69e455f5796cab34f74de7fe061e024f85e 100644
+--- a/src/lib/i18n/strings.json
++++ b/src/lib/i18n/strings.json
+@@ -3866,5 +3866,22 @@
+   "ai_report_busy": "AiSList couldn't take the report, try again later",
+   "ai_report_rate_limited": "Too many reports sent, try again later",
+   "ai_report_rejected": "AiSList rejected the report",
+-  "ai_report_failed": "Report failed, check your connection"
++  "ai_report_failed": "Report failed, check your connection",
++  "yt_account_title": "YouTube account",
++  "yt_account_sign_in": "Sign in",
++  "yt_account_sign_out": "Sign out",
++  "yt_account_sync": "Sync now",
++  "yt_account_note": "Sign in once to bring in your recommendations, playlists, subscriptions and history. Unfollowing or editing here does not change your YouTube account.",
++  "yt_account_send_history": "Add what I play to my YouTube history",
++  "yt_account_for_you": "For you",
++  "yt_account_subscriptions": "Subscriptions",
++  "yt_account_playlists": "Playlists",
++  "yt_account_history": "History",
++  "yt_account_liked": "Liked music",
++  "yt_account_save": "Save",
++  "yt_account_saved": "Saved",
++  "yt_account_play": "Play",
++  "yt_account_playlist_failed": "Could not open this playlist",
++  "yt_account_loading": "Fetching…",
++  "yt_account_empty": "Nothing here yet. Press Sync now."
+ }
+diff --git a/src/lib/musicHistory.ts b/src/lib/musicHistory.ts
+index 580d962413b114cd807815dfce35d81688553953..d5e2fee9706cfeaea58181b7df8e04a1956e92fa 100644
+--- a/src/lib/musicHistory.ts
++++ b/src/lib/musicHistory.ts
+@@ -1,5 +1,7 @@
+ import { addWatchRecord } from "./api/db";
+ import { recordMusicInteraction } from "./api/music";
++import { PLAY_COUNTS_AFTER, noteAccountPlay } from "./api/youtubeAccount";
++import { isDeepFlowCurrentlyActive } from "./deepFlow";
+ import { shouldRecordWatchHistory } from "./deepFlow";
+ import type { SongItem } from "../types/music";
+ 
+@@ -37,6 +39,9 @@ export async function recordSongHistory(
+   }
+ 
+   const percentWatched = total > 0 ? Math.min(1, Math.max(0, listenedSeconds / total)) : 0;
++  if (!isDeepFlowCurrentlyActive() && (listenedSeconds >= PLAY_COUNTS_AFTER || percentWatched >= 0.5)) {
++    noteAccountPlay(id, true);
++  }
+   try {
+     await recordMusicInteraction({
+       trackId: id,
+diff --git a/src/pages/YoutubeAccount.tsx b/src/pages/YoutubeAccount.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..e589c2f6d012e9edb8556be049a56e86cd47deb9
+--- /dev/null
++++ b/src/pages/YoutubeAccount.tsx
+@@ -0,0 +1,148 @@
++import { useEffect, useState } from "react";
++import { ListMusic, Play, RefreshCw } from "lucide-react";
++
++import { VideoGrid } from "../components/video/VideoGrid";
++import { accountTracks, type AccountPlaylist } from "../lib/api/youtubeAccount";
++import { getString } from "../lib/i18n/index";
++import { useAlbumLibraryStore } from "../store/useAlbumLibraryStore";
++import { useMusicPlayerStore } from "../store/useMusicPlayerStore";
++import { useYoutubeAccountStore } from "../store/useYoutubeAccountStore";
++import type { SongItem } from "../types/music";
++import type { VideoSummary } from "../types/video";
++
++const TABS = ["home", "subscriptions", "playlists", "history"] as const;
++type Tab = (typeof TABS)[number];
++const TAB_LABEL = {
++  home: "yt_account_for_you",
++  subscriptions: "yt_account_subscriptions",
++  playlists: "yt_account_playlists",
++  history: "yt_account_history",
++} as const satisfies Record<Tab, string>;
++
++const button =
++  "flex h-10 items-center gap-2 rounded-full px-5 text-sm font-medium transition-transform duration-150 hover:-translate-y-0.5 disabled:opacity-50";
++const primary = `${button} bg-[var(--color-primary)] text-[var(--color-on-primary)]`;
++const quiet = `${button} bg-surface-container-high text-chrome-neutral-100`;
++
++async function allTracks(id: string): Promise<SongItem[]> {
++  let page = await accountTracks(id);
++  const songs = [...page.songs];
++  for (let pages = 0; page.continuation && pages < 100; pages += 1) {
++    page = await accountTracks(id, page.continuation);
++    songs.push(...page.songs);
++  }
++  return songs;
++}
++
++function PlaylistCard({ playlist }: { playlist: AccountPlaylist }) {
++  const playQueue = useMusicPlayerStore((s) => s.playQueue);
++  const importAlbum = useAlbumLibraryStore((s) => s.importAlbum);
++  const [state, setState] = useState<"idle" | "busy" | "saved" | "failed">("idle");
++
++  const run = async (save: boolean) => {
++    setState("busy");
++    try {
++      const songs = await allTracks(playlist.id);
++      if (songs.length === 0) throw new Error("empty");
++      if (save) await importAlbum(playlist.title, "", songs);
++      else await playQueue(songs);
++      setState(save ? "saved" : "idle");
++    } catch (error) {
++      console.warn("Could not open the playlist", error);
++      setState("failed");
++    }
++  };
++
++  return (
++    <li className="flex items-center gap-3 rounded-2xl bg-surface-container-low p-3">
++      <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-surface-container-high text-[var(--color-primary)]">
++        <ListMusic className="h-6 w-6" />
++      </span>
++      <span className="min-w-0 flex-1">
++        <span className="block truncate text-sm font-medium text-chrome-neutral-100">{playlist.title}</span>
++        <span className="block truncate text-xs text-chrome-neutral-400">
++          {state === "failed" ? getString("yt_account_playlist_failed") : playlist.subtitle}
++        </span>
++      </span>
++      <button type="button" className={quiet} disabled={state === "busy" || state === "saved"} onClick={() => void run(true)}>
++        {getString(state === "saved" ? "yt_account_saved" : "yt_account_save")}
++      </button>
++      <button type="button" className={primary} disabled={state === "busy"} aria-label={getString("yt_account_play")} onClick={() => void run(false)}>
++        <Play className="h-4 w-4" />
++      </button>
++    </li>
++  );
++}
++
++export default function YoutubeAccount({
++  onPlay,
++  onAddToQueue,
++}: {
++  onPlay: (video: VideoSummary) => void;
++  onAddToQueue: (video: VideoSummary) => void;
++}) {
++  const account = useYoutubeAccountStore();
++  const [tab, setTab] = useState<Tab>("home");
++  const { syncIfStale } = account;
++
++  useEffect(() => {
++    void syncIfStale();
++  }, [syncIfStale]);
++
++  return (
++    <div className="mx-auto w-full max-w-[1600px] px-6 py-6">
++      <header className="flex flex-wrap items-center gap-3">
++        <h1 className="me-auto text-2xl font-bold text-chrome-neutral-100">{getString("yt_account_title")}</h1>
++        {account.connected ? (
++          <>
++            <button type="button" className={quiet} disabled={account.syncing} onClick={() => void account.sync()}>
++              <RefreshCw className={`h-4 w-4 ${account.syncing ? "animate-spin" : ""}`} />
++              {getString("yt_account_sync")}
++            </button>
++            <button type="button" className={quiet} onClick={() => void account.signOut()}>
++              {getString("yt_account_sign_out")}
++            </button>
++          </>
++        ) : (
++          <button type="button" className={primary} onClick={() => void account.signIn()}>
++            {getString("yt_account_sign_in")}
++          </button>
++        )}
++      </header>
++
++      <p className="mt-2 max-w-2xl text-sm text-chrome-neutral-400">{getString("yt_account_note")}</p>
++      {account.error && <p role="alert" className="mt-2 text-sm text-[var(--color-error)]">{account.error}</p>}
++
++      {account.connected && (
++        <>
++          <label className="mt-4 flex items-center gap-2 text-sm text-chrome-neutral-200">
++            <input type="checkbox" checked={account.sendHistory} onChange={(event) => account.setSendHistory(event.target.checked)} />
++            {getString("yt_account_send_history")}
++          </label>
++          <nav className="mt-5 flex flex-wrap gap-2">
++            {TABS.map((name) => (
++              <button key={name} type="button" aria-pressed={tab === name} className={tab === name ? primary : quiet} onClick={() => setTab(name)}>
++                {getString(TAB_LABEL[name])}
++              </button>
++            ))}
++          </nav>
++          <section key={tab} className="flow-page-in mt-5">
++            {tab === "playlists" ? (
++              <ul className="grid gap-3 lg:grid-cols-2">
++                {[{ id: "LM", title: getString("yt_account_liked"), subtitle: "" }, ...account.playlists.filter((p) => p.id !== "LM")].map((playlist) => (
++                  <PlaylistCard key={playlist.id} playlist={playlist} />
++                ))}
++              </ul>
++            ) : account[tab].length === 0 ? (
++              <p className="text-sm text-chrome-neutral-400">
++                {getString(account.syncing ? "yt_account_loading" : "yt_account_empty")}
++              </p>
++            ) : (
++              <VideoGrid videos={account[tab]} onPlay={onPlay} onAddToQueue={onAddToQueue} />
++            )}
++          </section>
++        </>
++      )}
++    </div>
++  );
++}
+diff --git a/src/store/useYoutubeAccountStore.ts b/src/store/useYoutubeAccountStore.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..2ebf9c6ead9b061073f12484ca3ee327b7b3ce65
+--- /dev/null
++++ b/src/store/useYoutubeAccountStore.ts
+@@ -0,0 +1,147 @@
++import { create } from "zustand";
++
++import * as api from "../lib/api/youtubeAccount";
++import { profileStorage } from "../lib/storage/profileStorage";
++import type { VideoSummary } from "../types/video";
++import { useSubscriptionStore } from "./useSubscriptionStore";
++
++const CACHE_KEY = "flow_youtube_cache";
++/** Channels already copied into Flow, so one unfollowed here is not added again. */
++const COPIED_KEY = "flow_youtube_copied_channels";
++const STALE_MS = 30 * 60_000;
++
++interface Cache {
++  home: VideoSummary[];
++  subscriptions: VideoSummary[];
++  history: VideoSummary[];
++  playlists: api.AccountPlaylist[];
++  syncedAt: number;
++}
++
++const EMPTY: Cache = { home: [], subscriptions: [], history: [], playlists: [], syncedAt: 0 };
++
++function read<T>(key: string, fallback: T): T {
++  try {
++    const raw = profileStorage.getItem(key);
++    return raw ? (JSON.parse(raw) as T) : fallback;
++  } catch {
++    return fallback;
++  }
++}
++
++function write(key: string, value: string): void {
++  try {
++    profileStorage.setItem(key, value);
++  } catch {
++    // A full store only means the next launch fetches again.
++  }
++}
++
++async function copyChannels(channels: api.AccountChannel[]): Promise<void> {
++  const copied = new Set(read<string[]>(COPIED_KEY, []));
++  const store = useSubscriptionStore.getState();
++  await store.loadSubscriptions();
++  for (const channel of channels) {
++    if (copied.has(channel.id)) continue;
++    if (!useSubscriptionStore.getState().isSubscribed(channel.id)) {
++      await store.subscribe(channel.id, channel.name, channel.avatarUrl ?? undefined, { learn: false });
++    }
++    copied.add(channel.id);
++  }
++  write(COPIED_KEY, JSON.stringify([...copied]));
++}
++
++interface AccountState extends Cache {
++  connected: boolean;
++  sendHistory: boolean;
++  syncing: boolean;
++  error: string | null;
++  signIn: () => Promise<void>;
++  signOut: () => Promise<void>;
++  sync: () => Promise<void>;
++  /** The quiet sync at launch: only when connected and the copy is old. */
++  syncIfStale: () => Promise<void>;
++  setSendHistory: (on: boolean) => void;
++}
++
++const message = (error: unknown) =>
++  error && typeof error === "object" && "message" in error ? String(error.message) : String(error);
++
++export const useYoutubeAccountStore = create<AccountState>((set, get) => ({
++  ...EMPTY,
++  ...read<Partial<Cache>>(CACHE_KEY, {}),
++  connected: read<boolean>(api.CONNECTED_KEY, false),
++  sendHistory: read<boolean>(api.SEND_HISTORY_KEY, true),
++  syncing: false,
++  error: null,
++
++  signIn: async () => {
++    set({ error: null });
++    try {
++      await api.signInYoutube();
++      // The window is the user's to finish; look every two seconds for five minutes.
++      for (let tries = 0; tries < 150; tries += 1) {
++        await new Promise((resolve) => setTimeout(resolve, 2000));
++        if (await api.youtubeSignedIn()) {
++          write(api.CONNECTED_KEY, "true");
++          set({ connected: true });
++          await get().sync();
++          return;
++        }
++      }
++    } catch (error) {
++      set({ error: message(error) });
++    }
++  },
++
++  signOut: async () => {
++    try {
++      await api.signOutYoutube();
++    } catch (error) {
++      set({ error: message(error) });
++      return;
++    }
++    write(api.CONNECTED_KEY, "false");
++    write(CACHE_KEY, JSON.stringify(EMPTY));
++    set({ ...EMPTY, connected: false, error: null });
++  },
++
++  sync: async () => {
++    if (get().syncing) return;
++    set({ syncing: true, error: null });
++    const next: Cache = {
++      home: get().home,
++      subscriptions: get().subscriptions,
++      history: get().history,
++      playlists: get().playlists,
++      syncedAt: get().syncedAt,
++    };
++    const failures: string[] = [];
++    const step = async (work: () => Promise<void>) => {
++      try {
++        await work();
++        set({ ...next });
++      } catch (error) {
++        failures.push(message(error));
++      }
++    };
++    await step(async () => void (next.playlists = await api.accountPlaylists()));
++    await step(async () => void (next.home = (await api.accountVideos("home")).videos));
++    await step(async () => void (next.subscriptions = (await api.accountVideos("subscriptions")).videos));
++    await step(async () => void (next.history = (await api.accountVideos("history")).videos));
++    await step(async () => copyChannels(await api.accountChannels()));
++    if (failures.length < 5) next.syncedAt = Date.now();
++    write(CACHE_KEY, JSON.stringify(next));
++    set({ ...next, syncing: false, error: failures[0] ?? null });
++  },
++
++  syncIfStale: async () => {
++    const { connected, syncedAt, sync } = get();
++    if (connected && Date.now() - syncedAt > STALE_MS) await sync();
++  },
++
++  setSendHistory: (on) => {
++    write(api.SEND_HISTORY_KEY, String(on));
++    set({ sendHistory: on });
++  },
++}));
