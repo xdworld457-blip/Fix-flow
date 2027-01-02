@@ -1,0 +1,129 @@
+diff --git a/src/App.css b/src/App.css
+index a507092..a240845 100644
+--- a/src/App.css
++++ b/src/App.css
+@@ -1090,3 +1090,26 @@ body:has([data-full-player]) [data-titlebar]:is(:hover, :focus-within) { opacity
+   [role="menu"], [role="dialog"] { animation: glass-in 180ms ease-out; }
+ }
+ @keyframes glass-in { from { opacity: 0; } }
++
++/* Expressive sidebar: a soft rounded panel whose rows glow under the pointer. */
++aside[data-expanded] {
++  border-radius: 0 24px 24px 0;
++  background-image: linear-gradient(180deg, color-mix(in srgb, var(--color-primary) 10%, transparent), transparent 45%);
++}
++aside[data-expanded] :is(a, button) {
++  border-radius: 14px;
++  transition: background-color 160ms, box-shadow 160ms, transform 160ms;
++}
++aside[data-expanded] a.h-10 { height: 2.25rem; }
++aside[data-expanded] nav { gap: 0.125rem; }
++aside[data-expanded] :is(a, button):is(:hover, :focus-visible) {
++  background-color: color-mix(in srgb, var(--color-primary) 16%, transparent);
++  box-shadow: 0 0 14px color-mix(in srgb, var(--color-primary) 40%, transparent);
++  transform: translateX(2px);
++}
++aside[data-expanded] a[aria-current="page"] {
++  background-color: color-mix(in srgb, var(--color-primary) 24%, transparent);
++}
++@media (prefers-reduced-motion: reduce) {
++  aside[data-expanded] :is(a, button) { transition: none; transform: none; }
++}
+diff --git a/src/lib/music/miniPlayerLook.ts b/src/lib/music/miniPlayerLook.ts
+index 7c25596..ff90eb6 100644
+--- a/src/lib/music/miniPlayerLook.ts
++++ b/src/lib/music/miniPlayerLook.ts
+@@ -49,7 +49,7 @@ export const MINI_BAR_BUTTONS: readonly MiniBarButton[] = [
+ /** The most buttons any width shows; a window has room for more than a phone's three. */
+ export const MAX_MINI_BAR_BUTTONS = 10;
+ 
+-export const DEFAULT_MINI_BAR_BUTTONS: readonly MiniBarButton[] = ["previous", "play_pause", "next", "lyrics", "queue"];
++export const DEFAULT_MINI_BAR_BUTTONS: readonly MiniBarButton[] = ["previous", "play_pause", "next", "like", "lyrics", "queue"];
+ 
+ const STYLES: readonly MiniPlayerStyle[] = ["pill", "classic"];
+ const BACKGROUNDS: readonly MiniBarBackground[] = ["tinted", "vivid", "app_theme", "cover_colors", "black", "outlined"];
+diff --git a/src/lib/useArtistNames.ts b/src/lib/useArtistNames.ts
+new file mode 100644
+index 0000000..1df01ba
+--- /dev/null
++++ b/src/lib/useArtistNames.ts
+@@ -0,0 +1,57 @@
++import { useEffect, useMemo, useState } from "react";
++
++import type { MusicTasteProfile, MusicTopArtist } from "../types/music";
++import { getMusicArtistPage } from "./api/music";
++
++const KEY = "flow_artist_names";
++const isId = (name: string) => /^UC[\w-]{22}$/.test(name);
++
++function saved(): Record<string, string> {
++  try {
++    return JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, string>;
++  } catch {
++    return {};
++  }
++}
++
++/** Looks up the real name of any artist the profile only knows by channel ID. */
++export function useArtistNames<T extends MusicTasteProfile | null | undefined>(profile: T): T {
++  const [names, setNames] = useState(saved);
++
++  useEffect(() => {
++    if (!profile) return;
++    const missing = new Set(
++      [...profile.topArtists, ...(profile.artistWeb?.artists ?? [])]
++        .map((artist) => artist.name)
++        .filter((name) => isId(name) && !saved()[name]),
++    );
++    if (missing.size === 0) return;
++    void Promise.all(
++      [...missing].map(async (id) => {
++        try {
++          return [id, (await getMusicArtistPage(id)).artist.title] as const;
++        } catch {
++          return null;
++        }
++      }),
++    ).then((found) => {
++      const next = { ...saved(), ...Object.fromEntries(found.filter((entry) => entry !== null && !!entry[1]) as [string, string][]) };
++      try {
++        localStorage.setItem(KEY, JSON.stringify(next));
++      } catch {
++        // Storage full or blocked: the names still show until the page closes.
++      }
++      setNames(next);
++    });
++  }, [profile]);
++
++  return useMemo(() => {
++    if (!profile) return profile;
++    const rename = (artist: MusicTopArtist) => (names[artist.name] ? { ...artist, name: names[artist.name]! } : artist);
++    return {
++      ...profile,
++      topArtists: profile.topArtists.map(rename),
++      artistWeb: profile.artistWeb && { ...profile.artistWeb, artists: profile.artistWeb.artists.map(rename) },
++    };
++  }, [profile, names]);
++}
+diff --git a/src/pages/FlowNeuroPersona.tsx b/src/pages/FlowNeuroPersona.tsx
+index be95d40..e9708f8 100644
+--- a/src/pages/FlowNeuroPersona.tsx
++++ b/src/pages/FlowNeuroPersona.tsx
+@@ -25,6 +25,7 @@ import { MusicListeningPatterns } from "../components/persona/MusicListeningPatt
+ import { MusicBlockedArtists } from "../components/persona/MusicBlockedArtists";
+ import { MusicArtistWeb } from "../components/persona/MusicArtistWeb";
+ import { TasteMusicData } from "../components/settings/taste/TasteMusicData";
++import { useArtistNames } from "../lib/useArtistNames";
+ import { useMusicEnabled } from "../lib/useMusicContent";
+ import { LearningActivity } from "../components/persona/LearningActivity";
+ import { ProfileData } from "../components/persona/ProfileData";
+@@ -63,7 +64,8 @@ function useViewedProfile() {
+ export function FlowNeuroPersona() {
+   const { choices, viewing, choose, activeId } = useViewedProfile();
+   const readOnly = viewing !== null;
+-  const { brain, persona, musicProfile, loading, refreshing, failed, refresh } = usePersonaData(viewing?.id ?? null);
++  const { brain, persona, musicProfile: storedMusicProfile, loading, refreshing, failed, refresh } = usePersonaData(viewing?.id ?? null);
++  const musicProfile = useArtistNames(storedMusicProfile);
+   const musicEnabled = useMusicEnabled();
+   const [params, setParams] = useSearchParams();
+   const tab = musicEnabled && params.get("tab") === "music" ? "music" : "video";
