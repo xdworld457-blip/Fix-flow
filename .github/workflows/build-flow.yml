@@ -27,6 +27,8 @@ jobs:
         run: git apply --3way --index mine/taste.patch
       - name: Add the radio fix
         run: git apply --3way --index mine/radio.patch
+      - name: Add the polish update
+        run: git apply --3way --index mine/polish.patch
       - name: Add the latest fixes
         run: git apply --3way --index mine/fixes.patch
       - name: Add Mochi, icon and liked hearts
