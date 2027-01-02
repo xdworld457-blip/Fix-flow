@@ -7667,7 +7667,7 @@ zA0sOO!ocn`?FMK!X5Hs&7ZSjpo)=Lx7+X*kRq``80NjV|yj!;!V9eUh*a?7c!5jG5
 r4LV^If`Ng7fq{X6fq{X+2EhLX{T^vwt@MII00000NkvXXu0mjfZeaGt
 
 diff --git a/src/components/music/MusicItemCard.tsx b/src/components/music/MusicItemCard.tsx
-index 793423c..3d79698 100644
+index 793423c..05828f6 100644
 --- a/src/components/music/MusicItemCard.tsx
 +++ b/src/components/music/MusicItemCard.tsx
 @@ -412,7 +412,7 @@ function SquareCard({
@@ -7679,15 +7679,14 @@ index 793423c..3d79698 100644
          {subtitle && <span dir="auto" className="line-clamp-1 text-sm text-chrome-neutral-400">{subtitle}</span>}
        </div>
      </div>
-@@ -477,7 +477,7 @@ function VideoCard16x9({
-         </button>
-       </div>
-       <div className="flex flex-col gap-0.5">
--        <span dir="auto" className="line-clamp-2 font-medium text-chrome-neutral-100">{title}</span>
-+        <span dir="auto" className="line-clamp-2 font-medium text-chrome-neutral-100">{songLike.liked && <Heart aria-label="Liked" className="me-1 inline h-3.5 w-3.5 text-[var(--color-primary)]" fill="currentColor" />}{title}</span>
-         {subtitle && <span dir="auto" className="line-clamp-1 text-sm text-chrome-neutral-400">{subtitle}</span>}
-       </div>
-     </div>
+@@ -641,6 +641,7 @@ function ListRow({
+ 
+       <div className="flex min-w-0 flex-1 flex-col">
+         <span dir="auto" className={cx('line-clamp-1 font-medium', isPlayingTrack ? 'text-chrome-neutral-50' : 'text-chrome-neutral-100')}>
++          {songLike.liked && <Heart aria-label="Liked" className="me-1 inline h-3.5 w-3.5 text-[var(--color-primary)]" fill="currentColor" />}
+           {title}
+         </span>
+         <span className="flex min-w-0 items-center gap-1.5">
 diff --git a/src/lib/i18n/strings.json b/src/lib/i18n/strings.json
 index 27254f7..eefadc2 100644
 --- a/src/lib/i18n/strings.json
